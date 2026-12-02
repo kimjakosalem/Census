@@ -3984,7 +3984,9 @@ async function savePatient() {
     data.admittedAt = Date.now();
     // Snapshot the admitting orders so the original Doctor's Order can be reviewed/printed later,
     // even after diet/ivf/meds/etc change during daily rounds
-    ADMIT_ORDER_SNAPSHOT_PAIRS.forEach(([live,snap]) => { data[snap] = data[live]; });
+    // (skip fields this admission type doesn't have — e.g. obDelivery on a newborn/general patient:
+    // Firebase rejects the WHOLE save if any value is undefined)
+    ADMIT_ORDER_SNAPSHOT_PAIRS.forEach(([live,snap]) => { if (data[live] !== undefined) data[snap] = data[live]; });
     // date the admission entries the same way rounds entries are dated (after the snapshot, so the
     // printed Doctor's Order stays clean); a backdated admit gets its admission day, not today's time
     const when = data.date === new Date().toISOString().split('T')[0] ? stamp() : dayStamp(data.date);
