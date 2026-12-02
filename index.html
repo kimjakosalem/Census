@@ -4007,6 +4007,14 @@ async function savePatient() {
   showToast(existingId ? '✓ Patient updated' : '✓ Patient admitted');
 }
 
+// "1-0-0-1" / "1001" / blank → [T, P, A, L]; null when it can't be read as four numbers (left alone)
+function parseTpal(s) {
+  s = String(s || '').trim();
+  if (!s) return [0, 0, 0, 0];
+  const n = /[^0-9]/.test(s) ? s.split(/[^0-9]+/).filter(Boolean).map(Number) : s.split('').map(Number);
+  return n.length === 4 ? n : null;
+}
+
 // Saving her newborn updates the mother. The baby is out, so a mother still charted as in labor
 // (or with no delivery set) becomes delivered — by the baby's "Delivered via" (NSD by default),
 // on the baby's birth date/time — and gets a Presentation (Cephalic unless breech) if none was set.
@@ -4018,10 +4026,25 @@ async function syncMotherDx(motherId, babyId, baby) {
   const cur = (mom.admDx || '').trim();
   const autoDx = !cur || cur === composeObDx(mom, others) || cur === composeObDx(mom, linkedBabies(motherId));
   const upd = {};
-  if (!mom.obDelivery || mom.obDelivery === OB_IN_LABOR) {
+  const delivering = !mom.obDelivery || mom.obDelivery === OB_IN_LABOR;
+  if (delivering) {
     upd.obDelivery = baby.nbDelivery || 'NSD (normal spontaneous delivery)';
     if (!mom.obDelDate && baby.nbBirthDate) upd.obDelDate = baby.nbBirthDate;
     if (!mom.obDelTime && baby.nbBirthTime) upd.obDelTime = baby.nbBirthTime;
+  }
+  // OB score after delivery: G1P0 → G1P1 (1001). The delivery that ends her labor adds 1 to P and to
+  // T (or to Preterm for a preterm baby) and 1 to L; a twin saved after that adds only to L (still one
+  // delivery). Each baby is counted once (obCountedBabies), so re-saving a baby never double-counts,
+  // and a mother admitted already delivered keeps the score that was typed in.
+  const counted = mom.obCountedBabies || {};
+  if (!counted[babyId] && (delivering || Object.keys(counted).length)) {
+    const tpal = parseTpal(mom.obTpal);
+    if (delivering) {
+      if (mom.obG) upd.obP = String((parseInt(mom.obP, 10) || 0) + 1);
+      if (tpal) tpal[baby.nbMaturity === 'Preterm' ? 1 : 0]++;
+    }
+    if (tpal) { tpal[3]++; upd.obTpal = tpal.join('-'); }
+    upd['obCountedBabies/' + babyId] = true;
   }
   if (!mom.obPresentation) upd.obPresentation = /breech/i.test(baby.nbDelivery || '') ? 'Breech' : 'Cephalic';
   const withBaby = composeObDx({ ...mom, ...upd }, [...others, baby]);
@@ -4031,8 +4054,8 @@ async function syncMotherDx(motherId, babyId, baby) {
   }
   if (!Object.keys(upd).length) return;
   await db.ref('patients/' + motherId).update(upd);
-  if (upd.obDelivery || upd.obPresentation) {
-    const what = [upd.obDelivery ? upd.obDelivery.replace(/\s*\(.*\)/, '') : '', upd.obPresentation || ''].filter(Boolean).join(', ');
+  if (upd.obDelivery || upd.obPresentation || upd.obTpal || upd.obP) {
+    const what = [upd.obP || upd.obTpal ? obScoreDx({ ...mom, ...upd }) : '', upd.obDelivery ? upd.obDelivery.replace(/\s*\(.*\)/, '') : '', upd.obPresentation || ''].filter(Boolean).join(', ');
     setTimeout(() => showToast('🤱 Mother\'s chart updated: ' + what + (upd.admDx ? ' + diagnosis' : '')), 2600);
   }
 }
