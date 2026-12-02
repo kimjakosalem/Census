@@ -217,6 +217,16 @@ if ('serviceWorker' in navigator) {
   .order-line-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}
   .order-line-label{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--text3)}
   .order-line-value{font-size:13px;color:var(--text2);white-space:pre-line;line-height:1.5}
+  .ih-line{display:flex;align-items:flex-start;gap:10px;margin-bottom:8px;padding:9px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;cursor:pointer}
+  .ih-line:hover{border-color:#4f7ef8}
+  .ih-num{flex-shrink:0;width:22px;height:22px;border-radius:50%;background:var(--bg2);color:var(--text3);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:1px}
+  .ih-text{flex:1;font-size:13px;color:var(--text);line-height:1.45;word-break:break-word}
+  .ih-meta{flex-shrink:0;font-size:10px;color:var(--text3);white-space:nowrap;margin-top:3px;text-align:right}
+  .ih-line.ih-next{border-color:#4f7ef8;background:rgba(79,126,248,.12)}
+  .ih-line.ih-next .ih-num{background:#4f7ef8;color:#fff}
+  .ih-line.ih-done{opacity:.45}
+  .ih-line.ih-done .ih-num{background:#2f9e6b;color:#fff}
+  .ih-line.ih-just{opacity:1;border-color:#2f9e6b;background:rgba(47,158,107,.14)}
 
   .empty-state{text-align:center;padding:60px 24px;color:var(--text3)}
   .empty-icon{font-size:40px;margin-bottom:12px;opacity:.4}
@@ -890,8 +900,31 @@ if ('serviceWorker' in navigator) {
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-outline" id="ihomis-admission-btn" onclick="openIhomisFromAdmit()" title="Copy the Doctor's Order to iHOMIS one line at a time">📋 Orders → iHOMIS</button>
       <button class="btn btn-outline" id="print-admission-btn" onclick="printAdmissionPacket()" title="Print History & PE + Doctor's Order">🖨️ Print</button>
       <button class="btn btn-primary" onclick="savePatient()">Save Patient</button>
+    </div>
+  </div>
+</div>
+
+<!-- Doctor's Order → iHOMIS line-by-line copy -->
+<div class="modal-overlay" id="ihomis-modal" style="z-index:1002">
+  <div class="modal" style="max-width:640px">
+    <div class="modal-header">
+      <div class="modal-title" id="ihomis-modal-title">Orders → iHOMIS</div>
+      <button class="modal-close" onclick="closeIhomisModal()">×</button>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:12.5px;color:var(--text3);margin-bottom:12px;line-height:1.5">
+        Press <b>Copy next</b>, paste into an iHOMIS box, come back and press it again. Or click any line to copy just that one.
+        Each line fits one iHOMIS box (max 255 characters — longer lines are split into parts for you).
+      </div>
+      <div id="ihomis-lines"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeIhomisModal()">Close</button>
+      <button class="btn btn-outline" onclick="ihomisRestart()">↺ Start over</button>
+      <button class="btn btn-primary" id="ihomis-next-btn" onclick="ihomisCopyNext()">📋 Copy next</button>
     </div>
   </div>
 </div>
@@ -907,6 +940,7 @@ if ('serviceWorker' in navigator) {
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeHistoryModal()">Close</button>
       <button class="btn btn-outline" onclick="copyAllHistory()">📋 Copy All</button>
+      <button class="btn btn-outline" onclick="openIhomisFromHistory()" title="Copy the admitting Doctor's Order to iHOMIS one line at a time">📋 Orders → iHOMIS</button>
       <button class="btn btn-outline" onclick="printHistoryFromModal()" title="Print History &amp; PE">🖨️ Print</button>
       <button class="btn btn-primary" onclick="saveHistoryModal()">Save Changes</button>
     </div>
@@ -2308,7 +2342,7 @@ function renderRounds() {
         ? `<div class="pending-block"><div class="pending-block-title" style="display:flex;align-items:center;justify-content:space-between">🆕 Pending — not yet charted<button class="btn btn-outline btn-sm" style="font-size:10px;padding:2px 8px" onclick="copySoap('${p.id}')">📋 Copy SOAP</button></div>${pendRows}</div>` : '';
       // full chart shown read-only, like bringing the chart to the bedside
       const chart = [['ss','S&S'],['dx','Dx'],['labsOrdered','Labs Ord'],['labs','Labs'],['meds','Meds/Ord'],['plan','Plan'],['remarks','Note']]
-        .map(([k,lbl]) => cardFieldHTML(p, k, lbl, k==='dx'?' dx-current':'') + (k === 'meds' ? abxRowHTML(p) : '')).join('');
+        .map(([k,lbl]) => cardFieldHTML(p, k, lbl, k==='dx'?' dx-current':'') + (k === 'dx' ? dietIvfWtRowsHTML(p) : '') + (k === 'meds' ? abxRowHTML(p) : '')).join('');
       html += `<div class="patient-card${cardCls}" style="cursor:default">
         <div class="card-top">
           <div style="min-width:0">
@@ -2675,13 +2709,6 @@ function buildAdmitOrdersSectionHTML(p) {
     ${rows}
   </div>`;
 }
-function copyOrderLine(btn) {
-  const text = btn.closest('.order-line')?.dataset.copy || '';
-  const msg = '📋 Copied — paste into iHOMIS';
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(() => showToast(msg)).catch(() => fallbackCopy(text, msg));
-  } else { fallbackCopy(text, msg); }
-}
 
 function openHistoryModal(id) {
   const { p } = findPatient(id); if (!p) return;
@@ -2811,9 +2838,8 @@ function buildHistoryPEPageHTML(d) {
   </div>`;
 }
 
-function buildDoctorsOrderPageHTML(d) {
-  const now = new Date();
-  const dateTimeStr = fmtDate(d.date) + ' — ' + now.toLocaleTimeString('en-PH',{hour:'2-digit',minute:'2-digit'});
+// The order lines exactly as the printed Doctor's Order lists them (one <li> each)
+function doctorsOrderLines(d) {
   const bedOrWard = d.room || wardMap[d.ward]?.label || d.ward || '—';
   const physicianName = (d.physician||'').trim();
   const physicianWithTitle = physicianName ? (/^dr\.?\s/i.test(physicianName) ? physicianName : `Dr. ${physicianName}`) : '—';
@@ -2829,7 +2855,13 @@ function buildDoctorsOrderPageHTML(d) {
     'Monitoring: Vital signs q4h, Intake and output q shift.',
     'Refer accordingly.'
   ].filter(Boolean);
-  const items = orderLines.map(l => `<li>${esc(l)}</li>`).join('');
+  return orderLines;
+}
+
+function buildDoctorsOrderPageHTML(d) {
+  const now = new Date();
+  const dateTimeStr = fmtDate(d.date) + ' — ' + now.toLocaleTimeString('en-PH',{hour:'2-digit',minute:'2-digit'});
+  const items = doctorsOrderLines(d).map(l => `<li>${esc(l)}</li>`).join('');
   return `<div class="print-page">
     ${printPageHeaderHTML("Doctor's Order")}
     ${printDemoBlockHTML(d)}
@@ -2879,7 +2911,7 @@ function printHistoryFromModal() {
 
 // Admit New Patient form — both pages, read straight from the form fields since the patient may
 // not be saved yet.
-function printAdmissionPacket() {
+function admitFormOrderData() {
   const d = {
     name: document.getElementById('f-name').value.trim(),
     age: document.getElementById('f-age').value,
@@ -2897,9 +2929,106 @@ function printAdmissionPacket() {
     remarks: document.getElementById('f-remarks').value.trim(),
   };
   HNP_PRINT_FIELDS.forEach(([k]) => { const el = document.getElementById('f-'+k); if (el) d[k] = el.value.trim(); });
+  return d;
+}
+function printAdmissionPacket() {
+  const d = admitFormOrderData();
   if (!d.name) { showToast('⚠️ Enter the patient name first'); return; }
   openPrintWindow(buildHistoryPEPageHTML(d) + buildDoctorsOrderPageHTML(d), `Admission Record — ${d.name}`);
 }
+
+/* ===== DOCTOR'S ORDER → iHOMIS (one box per line) =====
+   iHOMIS "Course in the Wards" takes plain text, one order per box, max 255 characters. The
+   printed order list is broken into exactly the lines seen on paper (a multi-drug Therapeutics
+   entry becomes one line per drug), any line over 255 is split at a ; , or space, and
+   "Copy next" walks through them so nobody has to select text by hand. */
+const IHOMIS_MAX = 255;
+let ihomisLines = [], ihomisNext = 0, ihomisDone = new Set();
+
+function splitForIhomis(line, max = IHOMIS_MAX) {
+  const parts = [];
+  let rest = line.trim();
+  while (rest.length > max) {
+    let cut = Math.max(rest.lastIndexOf('; ', max - 1), rest.lastIndexOf(', ', max - 1));
+    if (cut < max * 0.5) cut = rest.lastIndexOf(' ', max - 1);
+    if (cut <= 0) cut = max - 1;
+    parts.push(rest.slice(0, cut + 1).trim());
+    rest = rest.slice(cut + 1).trim();
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
+
+function buildIhomisLines(d) {
+  const out = [];
+  doctorsOrderLines(d).forEach(li => {
+    li.split('\n').map(x => x.trim()).filter(Boolean).forEach(line => {
+      const parts = splitForIhomis(line);
+      parts.forEach((t, i) => out.push({ text: t, part: parts.length > 1 ? `part ${i+1}/${parts.length}` : '' }));
+    });
+  });
+  return out;
+}
+
+function openIhomisModal(d) {
+  ihomisLines = buildIhomisLines(d);
+  ihomisNext = 0; ihomisDone = new Set();
+  document.getElementById('ihomis-modal-title').textContent = 'Orders → iHOMIS' + (d.name ? ' — ' + d.name : '');
+  renderIhomisLines(-1);
+  document.getElementById('ihomis-modal').classList.add('open');
+  scrollModalTop('ihomis-modal');
+}
+function closeIhomisModal() { document.getElementById('ihomis-modal').classList.remove('open'); }
+
+function openIhomisFromAdmit() {
+  const d = admitFormOrderData();
+  if (!d.name) { showToast('⚠️ Enter the patient name first'); return; }
+  openIhomisModal(d);
+}
+// History modal: the day-1 admitting orders, read off the editable boxes so unsaved fixes count
+function openIhomisFromHistory() {
+  const id = document.getElementById('history-id').value;
+  const { p } = findPatient(id); if (!p) return;
+  const v = k => document.getElementById('hist-'+k)?.value.trim() || '';
+  if (!ADMIT_ORDER_FIELDS.some(([k]) => v(k))) { showToast('⚠️ No admitting orders saved for this patient'); return; }
+  openIhomisModal({ name: p.name, ward: p.ward, room: p.room, physician: p.physician,
+    admDx: v('admDx') || p.admDx || '',
+    diet: v('admDiet'), ivf: v('admIvf'), labsOrdered: v('admLabsOrdered'), meds: v('admMeds'), plan: v('admPlan') });
+}
+
+function renderIhomisLines(justIdx) {
+  const box = document.getElementById('ihomis-lines');
+  box.innerHTML = ihomisLines.map((l, i) => {
+    const cls = i === justIdx ? ' ih-done ih-just' : ihomisDone.has(i) ? ' ih-done' : i === ihomisNext ? ' ih-next' : '';
+    const num = ihomisDone.has(i) ? '✓' : i + 1;
+    return `<div class="ih-line${cls}" onclick="ihomisCopyAt(${i})" title="Click to copy this line">
+      <div class="ih-num">${num}</div>
+      <div class="ih-text">${esc(l.text)}</div>
+      <div class="ih-meta">${l.part ? esc(l.part) + '<br>' : ''}${l.text.length}/${IHOMIS_MAX}</div>
+    </div>`;
+  }).join('');
+  const btn = document.getElementById('ihomis-next-btn');
+  const allDone = ihomisNext >= ihomisLines.length;
+  btn.textContent = allDone ? '✓ All lines copied' : `📋 Copy next (${ihomisNext + 1} of ${ihomisLines.length})`;
+  btn.disabled = allDone;
+  const nextEl = box.querySelector('.ih-next');
+  if (nextEl) nextEl.scrollIntoView({ block: 'nearest' });
+}
+
+function ihomisCopyAt(i) {
+  const l = ihomisLines[i]; if (!l) return;
+  const msg = `📋 Line ${i + 1} of ${ihomisLines.length} copied — paste into iHOMIS`;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(l.text).then(() => showToast(msg)).catch(() => fallbackCopy(l.text, msg));
+  } else { fallbackCopy(l.text, msg); }
+  ihomisDone.add(i);
+  // next = first line after this one not yet copied
+  let n = i + 1; while (n < ihomisLines.length && ihomisDone.has(n)) n++;
+  ihomisNext = n;
+  renderIhomisLines(i);
+}
+function ihomisCopyNext() { if (ihomisNext < ihomisLines.length) ihomisCopyAt(ihomisNext); }
+function ihomisRestart() { ihomisNext = 0; ihomisDone = new Set(); renderIhomisLines(-1); }
 
 async function saveRoundsNotes() {
   const id = document.getElementById('rounds-id').value;
@@ -3328,10 +3457,14 @@ function cardFieldHTML(p, k, lbl, cls) {
   }
   return `<div class="card-field${cls||''}"><span class="field-label">${lbl}</span><span class="field-value">${body}</span></div>`;
 }
-// "45 y/o M · 62 kg" — newborns are weighed in grams
+// "45 y/o M" — weight now has its own Wt row on the card (newborns keep their Birth Wt row)
 function demoLine(p) {
-  const wt = p.weight ? p.weight + ' kg' : p.nbWeight ? p.nbWeight + ' g' : '';
-  return [[p.age ? p.age + ' ' + ageUnitLabel(p) : '', p.sex || ''].filter(Boolean).join(' '), wt].filter(Boolean).join(' · ');
+  return [p.age ? p.age + ' ' + ageUnitLabel(p) : '', p.sex || ''].filter(Boolean).join(' ');
+}
+// current Diet / IVF / weight — shown under the Dx on both the census and rounds cards
+function dietIvfWtRowsHTML(p) {
+  const row = (lbl, v) => v ? `<div class="card-field"><span class="field-label">${lbl}</span><span class="field-value">${esc(v)}</span></div>` : '';
+  return row('Diet', (p.diet||'').trim()) + row('IVF', (p.ivf||'').trim()) + row('Wt', p.weight ? p.weight + ' kg' : '');
 }
 
 /* ===== FILTER ===== */
@@ -3494,6 +3627,7 @@ function renderPatients() {
         ${formatCardRowsHTML(p)}
         ${cardFieldHTML(p, 'ss', 'S&S')}
         ${cardFieldHTML(p, 'dx', 'Dx', ' dx-current')}
+        ${dietIvfWtRowsHTML(p)}
         ${cardFieldHTML(p, 'labsOrdered', 'Labs Ord')}
         ${cardFieldHTML(p, 'labs', 'Labs')}
         ${cardFieldHTML(p, 'meds', 'Meds/Ord')}
