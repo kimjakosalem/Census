@@ -217,6 +217,12 @@ if ('serviceWorker' in navigator) {
   .order-line-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}
   .order-line-label{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--text3)}
   .order-line-value{font-size:13px;color:var(--text2);white-space:pre-line;line-height:1.5}
+  .nb-checks{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}
+  .nb-check{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid var(--border2);border-radius:8px;background:var(--surface2);font-size:13px;font-weight:500;color:var(--text2);text-transform:none;letter-spacing:0;cursor:pointer;user-select:none}
+  .nb-check input{margin:0;accent-color:#4f7ef8;width:15px;height:15px}
+  .nb-check:has(input:checked){border-color:#4f7ef8;background:rgba(79,126,248,.14);color:var(--text)}
+  .nb-check-group{display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%}
+  .nb-check-name{font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.4px;min-width:62px}
   .ih-line{display:flex;align-items:flex-start;gap:10px;margin-bottom:8px;padding:9px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;cursor:pointer}
   .ih-line:hover{border-color:#4f7ef8}
   .ih-num{flex-shrink:0;width:22px;height:22px;border-radius:50%;background:var(--bg2);color:var(--text3);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:1px}
@@ -667,6 +673,13 @@ if ('serviceWorker' in navigator) {
             </select>
           </div>
           <div class="form-group">
+            <label>Presentation</label>
+            <select id="f-obPresentation">
+              <option value="">Select...</option>
+              <option>Cephalic</option><option>Breech</option><option>Transverse</option>
+            </select>
+          </div>
+          <div class="form-group">
             <label>Date Delivered</label>
             <input type="date" id="f-obDelDate">
           </div>
@@ -777,11 +790,13 @@ if ('serviceWorker' in navigator) {
           </div>
           <div class="form-group full">
             <label>Prophylaxis Given</label>
-            <input type="text" id="f-nbProphylaxis" placeholder="e.g. Vitamin K 1mg IM, Erythromycin eye ointment, Hepatitis B vaccine, BCG">
+            <div class="nb-checks" id="nb-proph-checks"></div>
+            <input type="text" id="f-nbProphylaxis" placeholder="Tick above — or type anything else given" oninput="syncNbChecks()">
           </div>
           <div class="form-group full">
             <label>Newborn Screening / Hearing Test</label>
-            <input type="text" id="f-nbScreening" placeholder="e.g. NBS taken 09/06 0800H; hearing screening pending">
+            <div class="nb-checks" id="nb-screen-checks"></div>
+            <input type="text" id="f-nbScreening" placeholder="Tick above — add date/time or notes here if needed" oninput="syncNbChecks()">
           </div>
         </div>
 
@@ -2440,12 +2455,12 @@ function fallbackCopy(text, msg) {
    discharges), so they're linked rather than merged: the baby carries motherId, the mother's
    card grows a "👶 Admit Newborn" button that opens a pre-filled newborn form. Twins = press
    it twice. Everything below the type tabs is just extra fields on the same patient record. */
-const OB_FIELDS = ['obG','obP','obTpal','obLmp','obEdc','obAog','obDelivery','obDelDate','obDelTime',
+const OB_FIELDS = ['obG','obP','obTpal','obLmp','obEdc','obAog','obDelivery','obPresentation','obDelDate','obDelTime',
                    'obBow','obPerineum','obBloodLoss','obPlacenta','obAnesthesia','obIndication','obPrenatal'];
 const NB_FIELDS = ['nbMotherName','nbBirthDate','nbBirthTime','nbWeight','nbLength','nbHeadCirc','nbChestCirc',
                    'nbApgar1','nbApgar5','nbAog','nbMaturity','nbGrowth','nbDelivery','nbProphylaxis','nbScreening'];
 // rows printed on the card / History view for each format
-const OB_CARD_ROWS = [['obScore','OB Score'],['obAog','AOG'],['obDelivery','Delivery'],['obDelivered','Delivered'],
+const OB_CARD_ROWS = [['obScore','OB Score'],['obAog','AOG'],['obDelivery','Delivery'],['obPresentation','Presentation'],['obDelivered','Delivered'],
                       ['obBow','BOW/ROM'],['obPerineum','Perineum'],['obBloodLoss','EBL'],['obPlacenta','Placenta'],['obIndication','Indication']];
 const NB_CARD_ROWS = [['nbMotherName','Mother'],['nbBorn','Born'],['nbWeight','Birth Wt'],['nbApgar','APGAR'],
                       ['nbAog','AOG'],['nbClass','Class'],['nbDelivery','Via'],['nbProphylaxis','Prophylaxis'],['nbScreening','Screening']];
@@ -2477,29 +2492,33 @@ function setAdmitType(t) {
     const unit = document.getElementById('f-age-unit');
     if (!document.getElementById('f-age').value) unit.value = 'mo';
   }
+  // A new newborn admission starts with all prophylaxis ticked and NBS/hearing pending, so nothing
+  // is missed in a normal delivery — untick whatever wasn't given. Never on Edit (an old chart left
+  // blank must not suddenly claim doses were given).
+  if (t === 'newborn' && !document.getElementById('edit-id').value) {
+    const pr = document.getElementById('f-nbProphylaxis'), sc = document.getElementById('f-nbScreening');
+    if (!pr.value.trim()) pr.value = NB_PROPH_ITEMS.map(([lbl]) => lbl).join(', ');
+    if (!sc.value.trim()) sc.value = NB_SCREEN_GROUPS.map(([, , opts]) => opts[0]).join('; ');
+  }
   autoUpdateFormatDx();
   updateStdOrdersBtn();
+  syncNbChecks();
 }
 
 // LMP → EDC by Naegele's rule (LMP + 1 year − 3 months + 7 days), and AOG in completed
-// weeks + days as of today. Both only fill in when the field is still blank, so a manually
-// corrected EDC/AOG (early ultrasound dating, say) is never overwritten.
+// weeks + days as of today. Every LMP change recalculates both (a corrected LMP must move them —
+// they used to fill only when blank, so fixing a mistyped LMP left them stale). A different EDC/AOG
+// (early ultrasound dating, say) is typed in AFTER the LMP and stays until the LMP changes again.
 function calcObDates() {
   const lmpStr = document.getElementById('f-obLmp').value;
   if (!lmpStr) return;
   const lmp = new Date(lmpStr + 'T00:00:00');
   if (isNaN(lmp)) return;
-  const edcEl = document.getElementById('f-obEdc');
-  if (!edcEl.value) {
-    const edc = new Date(lmp);
-    edc.setFullYear(edc.getFullYear() + 1); edc.setMonth(edc.getMonth() - 3); edc.setDate(edc.getDate() + 7);
-    edcEl.value = edc.getFullYear() + '-' + String(edc.getMonth()+1).padStart(2,'0') + '-' + String(edc.getDate()).padStart(2,'0');
-  }
-  const aogEl = document.getElementById('f-obAog');
-  if (!aogEl.value) {
-    const totalDays = Math.floor((Date.now() - lmp.getTime()) / 86400000);
-    if (totalDays > 0 && totalDays < 320) aogEl.value = Math.floor(totalDays/7) + ' ' + (totalDays%7) + '/7 weeks';
-  }
+  const edc = new Date(lmp);
+  edc.setFullYear(edc.getFullYear() + 1); edc.setMonth(edc.getMonth() - 3); edc.setDate(edc.getDate() + 7);
+  document.getElementById('f-obEdc').value = edc.getFullYear() + '-' + String(edc.getMonth()+1).padStart(2,'0') + '-' + String(edc.getDate()).padStart(2,'0');
+  const totalDays = Math.floor((Date.now() - lmp.getTime()) / 86400000);
+  document.getElementById('f-obAog').value = (totalDays > 0 && totalDays < 320) ? Math.floor(totalDays/7) + ' ' + (totalDays%7) + '/7 weeks' : '';
   autoUpdateFormatDx();
 }
 
@@ -2520,10 +2539,15 @@ function babyDx(b) {
 //   G1P1 (1001), Pregnancy Uterine 39 weeks AOG, delivered via CS secondary to CPD to a Live Term Baby Girl
 //   G2P1 (1001), Pregnancy Uterine 38 weeks AOG, in labor
 // d is the mother's OB fields; babies are her linked newborn records (twins = two of them).
+// the pregnancy's term, as her newborn's Maturity says it ("Term" baby ⇒ "Full Term" pregnancy)
+const PREG_TERM = { 'Term': 'Full Term', 'Preterm': 'Preterm', 'Post-term': 'Post-term' };
 function composeObDx(d, babies) {
   if (!d.obG && !d.obAog && !d.obDelivery) return '';   // nothing obstetric yet — no content-free line
   const del = (d.obDelivery || '').replace(/\s*\(.*\)/,'').replace(/^Assisted — /,'');
-  const parts = [obScoreDx(d), 'Pregnancy Uterine' + (d.obAog ? ' ' + d.obAog + (/\baog\b/i.test(d.obAog) ? '' : ' AOG') : '')];
+  const term = (babies || []).map(b => PREG_TERM[b.nbMaturity]).find(Boolean) || '';
+  // once her baby's maturity gives the term ("Full Term"), it replaces the weeks of AOG (user's convention)
+  const parts = [obScoreDx(d), 'Pregnancy Uterine' + (term ? ' ' + term : d.obAog ? ' ' + d.obAog + (/\baog\b/i.test(d.obAog) ? '' : ' AOG') : '')];
+  if (d.obPresentation && !/abortion/i.test(del)) parts.push(d.obPresentation);
   if (/abortion/i.test(del)) parts.push('Abortion');
   else if (!del || /not yet/i.test(del)) parts.push('in labor');
   else {
@@ -2636,7 +2660,10 @@ function openAdmitNewbornModal(motherId) {
   const today = new Date().toISOString().split('T')[0];
   document.getElementById('f-nbBirthDate').value = m.obDelDate || today;
   document.getElementById('f-nbBirthTime').value = m.obDelTime || '';
-  if (m.obDelivery && !/not yet/i.test(m.obDelivery)) document.getElementById('f-nbDelivery').value = m.obDelivery;
+  // a mother still charted in labor has just delivered — NSD unless someone changes it (saving the
+  // baby then marks the mother delivered too, see syncMotherDx)
+  document.getElementById('f-nbDelivery').value = (m.obDelivery && !/not yet/i.test(m.obDelivery) && !/abortion/i.test(m.obDelivery))
+    ? m.obDelivery : 'NSD (normal spontaneous delivery)';
   autoUpdateFormatDx();
   document.getElementById('modal-title').textContent = '👶 Admit Newborn of ' + (m.name || '');
   showToast('Newborn form pre-filled from the mother — fill in the birth details');
@@ -2867,9 +2894,9 @@ const ORDER_SETS = {
   },
   newborn: {
     label: 'newborn',
-    diet: 'Exclusive breastfeeding on demand', ivf: '', labs: [],
+    diet: 'Exclusive breastfeeding on demand', ivf: '', labs: ['Newborn Screening', 'Newborn Hearing Screening'],
     meds: 'Vitamin K 1 mg IM\nErythromycin eye ointment both eyes\nHepatitis B vaccine 0.5 mL IM\nBCG 0.05 mL ID',
-    plan: 'Newborn screening after 24 hours of life; hearing screening; rooming-in; dry cord care',
+    plan: 'NBS after 24 hours of life; rooming-in; dry cord care',
     monitoring: ['Monitoring: VS q4h; watch for jaundice, cyanosis, poor suck', 'Refer accordingly.']
   }
 };
@@ -2997,6 +3024,55 @@ function printAdmissionPacket() {
   if (!d.name) { showToast('⚠️ Enter the patient name first'); return; }
   openPrintWindow(buildHistoryPEPageHTML(d) + buildDoctorsOrderPageHTML(d), `Admission Record — ${d.name}`);
 }
+
+/* ===== NEWBORN TICK BOXES =====
+   Prophylaxis and Screening stay plain text on the record (cards, print, abstract unchanged); the
+   boxes just write the standard wording into the text field, and re-read it when a chart opens. */
+const NB_PROPH_ITEMS = [['Vitamin K 1 mg IM', /vit(amin)?\.?\s*k\b/i], ['Erythromycin eye ointment', /erythro|eye\s*oint/i],
+                        ['Hepatitis B vaccine', /hep(atitis)?\.?\s*b\b/i], ['BCG', /\bbcg\b/i]];
+const NB_SCREEN_GROUPS = [
+  ['NBS', /^(nbs|newborn screening)\b/i, ['NBS pending', 'NBS taken']],
+  ['Hearing', /^(newborn )?hearing/i, ['Hearing screening pending', 'Hearing screening passed', 'Hearing screening referred']]
+];
+const nbParts = (v, sep) => (v || '').split(sep).map(x => x.trim()).filter(Boolean);
+function renderNbChecks() {
+  const pb = document.getElementById('nb-proph-checks'), sb = document.getElementById('nb-screen-checks');
+  if (!pb || !sb) return;
+  pb.innerHTML = NB_PROPH_ITEMS.map(([lbl], i) =>
+    `<label class="nb-check"><input type="checkbox" data-proph="${i}" onchange="toggleNbProph(${i}, this.checked)">${esc(lbl)}</label>`).join('');
+  sb.innerHTML = NB_SCREEN_GROUPS.map(([name, , opts], g) => `<div class="nb-check-group"><span class="nb-check-name">${name}</span>${
+    opts.map((o, j) => `<label class="nb-check"><input type="checkbox" data-scr="${g}-${j}" onchange="setNbScreen(${g}, ${j}, this.checked)">${esc(o.replace(/^(NBS|Hearing screening) /, ''))}</label>`).join('')}</div>`).join('');
+  syncNbChecks();
+}
+function toggleNbProph(i, on) {
+  const el = document.getElementById('f-nbProphylaxis');
+  let parts = nbParts(el.value, /\s*,\s*/).filter(p => !NB_PROPH_ITEMS[i][1].test(p));
+  if (on) parts.push(NB_PROPH_ITEMS[i][0]);
+  // standard items first, in the usual order, then anything typed by hand
+  el.value = NB_PROPH_ITEMS.map(([, re]) => parts.find(p => re.test(p))).filter(Boolean)
+    .concat(parts.filter(p => !NB_PROPH_ITEMS.some(([, re]) => re.test(p)))).join(', ');
+  syncNbChecks();
+}
+// each group (NBS / Hearing) holds one status at a time; unticking clears it
+function setNbScreen(g, j, on) {
+  const el = document.getElementById('f-nbScreening');
+  const parts = nbParts(el.value, /\s*;\s*/);
+  el.value = NB_SCREEN_GROUPS.map(([, re, opts], gi) => gi === g ? (on ? opts[j] : null) : parts.find(p => re.test(p)))
+    .filter(Boolean).concat(parts.filter(p => !NB_SCREEN_GROUPS.some(([, re]) => re.test(p)))).join('; ');
+  syncNbChecks();
+}
+function syncNbChecks() {
+  const proph = nbParts(document.getElementById('f-nbProphylaxis')?.value, /\s*,\s*/);
+  document.querySelectorAll('#nb-proph-checks input').forEach(cb => { cb.checked = proph.some(p => NB_PROPH_ITEMS[+cb.dataset.proph][1].test(p)); });
+  const scr = nbParts(document.getElementById('f-nbScreening')?.value, /\s*;\s*/);
+  document.querySelectorAll('#nb-screen-checks input').forEach(cb => {
+    const [g, j] = cb.dataset.scr.split('-').map(Number);
+    const [, re, opts] = NB_SCREEN_GROUPS[g];
+    const cur = scr.find(p => re.test(p)) || '';
+    cb.checked = cur.toLowerCase().startsWith(opts[j].toLowerCase());
+  });
+}
+renderNbChecks();
 
 /* ===== ⚡ STANDARD ORDERS BUTTON (Admit / Edit form, Parturient + Newborn tabs) ===== */
 function stdOrdersKind() { return orderKindFor(currentAdmitType, document.getElementById('f-obDelivery')?.value); }
@@ -3929,17 +4005,34 @@ async function savePatient() {
   showToast(existingId ? '✓ Patient updated' : '✓ Patient admitted');
 }
 
-// The mother's admitting dx names her baby, but the baby is admitted after her. If her dx is still
-// the auto-built line (with or without this baby), rebuild it now; a hand-edited dx is left alone.
+// Saving her newborn updates the mother. The baby is out, so a mother still charted as in labor
+// (or with no delivery set) becomes delivered — by the baby's "Delivered via" (NSD by default),
+// on the baby's birth date/time — and gets a Presentation (Cephalic unless breech) if none was set.
+// Her admitting dx names her baby and the pregnancy's term, so if it is still the auto-built line
+// (with or without this baby) it is rebuilt; a hand-edited dx is left alone.
 async function syncMotherDx(motherId, babyId, baby) {
   const mom = patients[motherId]; if (!mom || mom.admitType !== 'parturient') return;
   const others = Object.entries(patients).filter(([bid, b]) => b.motherId === motherId && bid !== babyId).map(([, b]) => b);
-  const before = composeObDx(mom, others), withBaby = composeObDx(mom, [...others, baby]);
   const cur = (mom.admDx || '').trim();
-  if (!withBaby || cur === withBaby || (cur && cur !== before && cur !== composeObDx(mom, linkedBabies(motherId)))) return;
-  const upd = { admDx: withBaby };
-  if ((mom.dx || '').trim() === cur) upd.dx = withBaby;   // working dx still the admitting one — keep in step
+  const autoDx = !cur || cur === composeObDx(mom, others) || cur === composeObDx(mom, linkedBabies(motherId));
+  const upd = {};
+  if (!mom.obDelivery || mom.obDelivery === OB_IN_LABOR) {
+    upd.obDelivery = baby.nbDelivery || 'NSD (normal spontaneous delivery)';
+    if (!mom.obDelDate && baby.nbBirthDate) upd.obDelDate = baby.nbBirthDate;
+    if (!mom.obDelTime && baby.nbBirthTime) upd.obDelTime = baby.nbBirthTime;
+  }
+  if (!mom.obPresentation) upd.obPresentation = /breech/i.test(baby.nbDelivery || '') ? 'Breech' : 'Cephalic';
+  const withBaby = composeObDx({ ...mom, ...upd }, [...others, baby]);
+  if (withBaby && autoDx && cur !== withBaby) {
+    upd.admDx = withBaby;
+    if ((mom.dx || '').trim() === cur) upd.dx = withBaby;   // working dx still the admitting one — keep in step
+  }
+  if (!Object.keys(upd).length) return;
   await db.ref('patients/' + motherId).update(upd);
+  if (upd.obDelivery || upd.obPresentation) {
+    const what = [upd.obDelivery ? upd.obDelivery.replace(/\s*\(.*\)/, '') : '', upd.obPresentation || ''].filter(Boolean).join(', ');
+    setTimeout(() => showToast('🤱 Mother\'s chart updated: ' + what + (upd.admDx ? ' + diagnosis' : '')), 2600);
+  }
 }
 
 function resetCensusFilters() {
