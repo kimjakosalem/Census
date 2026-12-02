@@ -655,7 +655,7 @@ if ('serviceWorker' in navigator) {
           </div>
           <div class="form-group">
             <label>Delivery</label>
-            <select id="f-obDelivery">
+            <select id="f-obDelivery" onchange="updateStdOrdersBtn()">
               <option value="">Select...</option>
               <option>Not yet delivered (in labor)</option>
               <option>NSD (normal spontaneous delivery)</option>
@@ -843,6 +843,12 @@ if ('serviceWorker' in navigator) {
             <textarea id="f-dx" placeholder="Working or final diagnosis..."></textarea>
             <input type="text" id="dxsearch-f-dx" placeholder="Search ICD-10 diagnosis..." oninput="renderDxPicker('f-dx')" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomDx('f-dx');}">
             <div class="dx-picker-box" id="dxlist-f-dx"></div>
+          </div>
+        </div>
+        <div class="form-group full" id="std-orders-row" style="display:none">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;background:rgba(79,126,248,.08);border:1px dashed rgba(79,126,248,.45);border-radius:8px">
+            <button type="button" class="btn btn-outline btn-sm" id="std-orders-btn" onclick="fillStandardOrders()">⚡ Standard orders</button>
+            <span id="std-orders-hint" style="font-size:12px;color:var(--text3)"></span>
           </div>
         </div>
         <div class="form-group">
@@ -2472,6 +2478,7 @@ function setAdmitType(t) {
     if (!document.getElementById('f-age').value) unit.value = 'mo';
   }
   autoUpdateFormatDx();
+  updateStdOrdersBtn();
 }
 
 // LMP → EDC by Naegele's rule (LMP + 1 year − 3 months + 7 days), and AOG in completed
@@ -2693,7 +2700,7 @@ const HISTORY_FIELDS =[['admDx','Admitting Diagnosis'],['cc','Chief Complaint'],
 // but these adm* copies are frozen on day 1 so the original Doctor's Order can still be reviewed/printed)
 const ADMIT_ORDER_FIELDS = [['admDiet','Diet',false],['admIvf','IVF',false],['admLabsOrdered','Labs Ordered / Pending',false],['admMeds','Medications / Orders',true],['admPlan','Plan',true],['admRemarks','Remarks / Notes',true]];
 // [live field on the patient record, frozen admission-day snapshot field] — used when saving a new patient
-const ADMIT_ORDER_SNAPSHOT_PAIRS = [['diet','admDiet'],['ivf','admIvf'],['labsOrdered','admLabsOrdered'],['meds','admMeds'],['plan','admPlan'],['remarks','admRemarks']];
+const ADMIT_ORDER_SNAPSHOT_PAIRS = [['diet','admDiet'],['ivf','admIvf'],['labsOrdered','admLabsOrdered'],['meds','admMeds'],['plan','admPlan'],['remarks','admRemarks'],['obDelivery','admObDelivery']];
 
 function buildAdmitOrdersSectionHTML(p) {
   const rows = ADMIT_ORDER_FIELDS.map(([k,label,expand]) => `
@@ -2838,22 +2845,68 @@ function buildHistoryPEPageHTML(d) {
   </div>`;
 }
 
-// The order lines exactly as the printed Doctor's Order lists them (one <li> each)
+/* ===== STANDARD OB / NEWBORN ORDER SETS =====
+   The ward's usual orders (agreed with the user 2026-12-02; the hospital does no CS, so there is no
+   CS set). ⚡ fills the Diet/IVF/Labs/Meds/Plan boxes from these; the Monitoring lines replace the
+   general "VS q4h, I&O q shift" line on the Doctor's Order and in Orders → iHOMIS. */
+const OB_IN_LABOR = 'Not yet delivered (in labor)';
+const ORDER_SETS = {
+  labor: {
+    label: 'in-labor',
+    diet: 'NPO', ivf: 'D5LR 1L at 20 gtts/min', labs: [], meds: '', plan: '',
+    admitLine: 'Admit pt to labor room.',
+    monitoring: ['Monitor VS and FHT.', 'Monitor progress of labor.']
+  },
+  postpartum: {
+    label: 'postpartum',
+    diet: 'DAT, increase oral fluid intake', ivf: 'D5LR 1L + Oxytocin 20 units to run for 8 hours',
+    labs: ['CBC', 'Blood Typing'],
+    meds: 'Mefenamic acid 500 mg cap q6h PRN for pain\nFerrous sulfate + folic acid 1 tab OD\nCefuroxime 500 mg tab BID PO x 7 days',
+    plan: 'Encourage breastfeeding / rooming-in; perineal care',
+    monitoring: ['Monitoring: VS q15 min x 1 hr, then q30 min x 1 hr, then q4h; watch for vaginal bleeding; fundal massage', 'Refer accordingly.']
+  },
+  newborn: {
+    label: 'newborn',
+    diet: 'Exclusive breastfeeding on demand', ivf: '', labs: [],
+    meds: 'Vitamin K 1 mg IM\nErythromycin eye ointment both eyes\nHepatitis B vaccine 0.5 mL IM\nBCG 0.05 mL ID',
+    plan: 'Newborn screening after 24 hours of life; hearing screening; rooming-in; dry cord care',
+    monitoring: ['Monitoring: VS q4h; watch for jaundice, cyanosis, poor suck', 'Refer accordingly.']
+  }
+};
+// which set applies: newborn, a mother in labor, or a mother delivered vaginally ('' = general orders)
+function orderKindFor(admitType, obDelivery) {
+  if (admitType === 'newborn') return 'newborn';
+  if (admitType !== 'parturient') return '';
+  if (obDelivery === OB_IN_LABOR) return 'labor';
+  if (/^(NSD|Assisted|Breech)/.test(obDelivery || '')) return 'postpartum';
+  return '';
+}
+// last dated entry of a chart log, without its "— Dec 2, 08:15 AM: " stamp
+function latestLogEntry(v) {
+  v = (v || '').trim(); if (!v) return '';
+  return v.slice(v.lastIndexOf('\n— ') + 1).replace(/^—.*?:\s+/, '').trim();
+}
+
+// The order lines exactly as the printed Doctor's Order lists them (one <li> each).
+// d.orderKind picks an OB/newborn set; d.postpartumOnly (mother admitted in labor, now delivered)
+// starts with "Postpartum Orders:" instead of the admit/consent lines.
 function doctorsOrderLines(d) {
+  const set = ORDER_SETS[d.orderKind] || null;
   const bedOrWard = d.room || wardMap[d.ward]?.label || d.ward || '—';
   const physicianName = (d.physician||'').trim();
   const physicianWithTitle = physicianName ? (/^dr\.?\s/i.test(physicianName) ? physicianName : `Dr. ${physicianName}`) : '—';
-  const orderLines = [
-    `Admit to ${bedOrWard} under the service of ${physicianWithTitle}.`,
+  const head = d.postpartumOnly ? ['Postpartum Orders:'] : [
+    set?.admitLine || `Admit to ${bedOrWard} under the service of ${physicianWithTitle}.`,
     'Secure consent to care and management.',
-    d.admDx ? `Admitting Diagnosis: ${d.admDx}` : '',
+    d.admDx ? `Admitting Diagnosis: ${d.admDx}` : ''];
+  const orderLines = [
+    ...head,
     d.diet ? `Diet: ${d.diet}` : '',
     d.ivf ? `IVF: ${d.ivf}` : '',
     d.labsOrdered ? `Diagnostics/Imaging: ${d.labsOrdered}` : '',
     d.meds ? `Therapeutics: ${expandMeds(d.meds)}` : '',
     d.plan ? expandMeds(d.plan) : '',
-    'Monitoring: Vital signs q4h, Intake and output q shift.',
-    'Refer accordingly.'
+    ...(set ? set.monitoring : ['Monitoring: Vital signs q4h, Intake and output q shift.', 'Refer accordingly.'])
   ].filter(Boolean);
   return orderLines;
 }
@@ -2904,7 +2957,7 @@ function printHistoryFromModal() {
   ADMIT_ORDER_FIELDS.forEach(([k]) => { ao[k] = document.getElementById('hist-'+k)?.value.trim() || ''; });
   let html = buildHistoryPEPageHTML(d);
   if (ADMIT_ORDER_FIELDS.some(([k]) => ao[k])) {
-    html += buildDoctorsOrderPageHTML({ ...d, diet: ao.admDiet, ivf: ao.admIvf, labsOrdered: ao.admLabsOrdered, meds: ao.admMeds, plan: ao.admPlan });
+    html += buildDoctorsOrderPageHTML({ ...d, orderKind: orderKindFor(p.admitType, p.admObDelivery || p.obDelivery), diet: ao.admDiet, ivf: ao.admIvf, labsOrdered: ao.admLabsOrdered, meds: ao.admMeds, plan: ao.admPlan });
   }
   openPrintWindow(html, `History & PE — ${d.name||''}`);
 }
@@ -2929,12 +2982,59 @@ function admitFormOrderData() {
     remarks: document.getElementById('f-remarks').value.trim(),
   };
   HNP_PRINT_FIELDS.forEach(([k]) => { const el = document.getElementById('f-'+k); if (el) d[k] = el.value.trim(); });
+  d.admitType = currentAdmitType;
+  d.orderKind = orderKindFor(currentAdmitType, document.getElementById('f-obDelivery').value);
+  d.isEdit = !!document.getElementById('edit-id').value;
+  // an already-admitted mother now delivered: her new orders are the postpartum set, not an admission
+  if (d.isEdit && d.orderKind === 'postpartum') {
+    d.postpartumOnly = true;
+    d.meds = latestLogEntry(d.meds); d.plan = latestLogEntry(d.plan);
+  }
   return d;
 }
 function printAdmissionPacket() {
   const d = admitFormOrderData();
   if (!d.name) { showToast('⚠️ Enter the patient name first'); return; }
   openPrintWindow(buildHistoryPEPageHTML(d) + buildDoctorsOrderPageHTML(d), `Admission Record — ${d.name}`);
+}
+
+/* ===== ⚡ STANDARD ORDERS BUTTON (Admit / Edit form, Parturient + Newborn tabs) ===== */
+function stdOrdersKind() { return orderKindFor(currentAdmitType, document.getElementById('f-obDelivery')?.value); }
+function updateStdOrdersBtn() {
+  const row = document.getElementById('std-orders-row'); if (!row) return;
+  row.style.display = (currentAdmitType === 'parturient' || currentAdmitType === 'newborn') ? '' : 'none';
+  const k = stdOrdersKind();
+  document.getElementById('std-orders-btn').textContent = k ? `⚡ Fill standard ${ORDER_SETS[k].label} orders` : '⚡ Standard orders';
+  const del = document.getElementById('f-obDelivery').value;
+  document.getElementById('std-orders-hint').textContent = k ? 'fills Diet, IVF, Labs, Meds and Plan — edit anything that differs'
+    : !del ? 'Pick the Delivery type above first (in labor or delivered)'
+    : 'No standard set for this delivery type';
+}
+function fillStandardOrders() {
+  const k = stdOrdersKind();
+  if (!k) { showToast('⚠️ Pick the Delivery type first — in labor or delivered'); return; }
+  const set = ORDER_SETS[k];
+  const el = id => document.getElementById(id);
+  const isEdit = !!el('edit-id').value;
+  // Diet / IVF hold the CURRENT order, so they're replaced. Meds / Plan: on a new admission they're
+  // plain boxes and are replaced too; on Edit they're the dated chart log, so the set is ADDED as a
+  // new dated entry instead of wiping earlier days. Fields the set leaves blank are never touched.
+  const boxes = [['f-diet', set.diet, 'Diet'], ['f-ivf', set.ivf, 'IVF']];
+  if (!isEdit) boxes.push(['f-meds', set.meds, 'Medications'], ['f-plan', set.plan, 'Plan']);
+  const clash = boxes.filter(([id, v]) => v && el(id).value.trim() && el(id).value.trim() !== v);
+  if (clash.length && !confirm(`Replace what's already typed in ${clash.map(b => b[2]).join(', ')} with the standard ${set.label} orders?`)) return;
+  boxes.forEach(([id, v]) => { if (v) el(id).value = v; });
+  if (isEdit) ['meds', 'plan'].forEach(f => {
+    const v = set[f], ta = el('f-' + f);
+    if (v && latestLogEntry(ta.value) !== v) ta.value = appendStamped(ta.value, v);
+  });
+  if (set.labs.length) {
+    set.labs.forEach(n => { if (!currentLabsPending.includes(n)) currentLabsPending.push(n); });
+    sortLabsPending(); renderLabsPicker(); renderLabsPendingList(); syncLabsOrderedField();
+  }
+  updateMedsPreview('f-meds', 'f-meds-preview');
+  updateMedsPreview('f-plan', 'f-plan-preview');
+  showToast(`⚡ Standard ${set.label} orders filled in — edit anything that differs`);
 }
 
 /* ===== DOCTOR'S ORDER → iHOMIS (one box per line) =====
@@ -2983,6 +3083,7 @@ function closeIhomisModal() { document.getElementById('ihomis-modal').classList.
 function openIhomisFromAdmit() {
   const d = admitFormOrderData();
   if (!d.name) { showToast('⚠️ Enter the patient name first'); return; }
+  if (d.isEdit) { d.meds = latestLogEntry(d.meds); d.plan = latestLogEntry(d.plan); }
   openIhomisModal(d);
 }
 // History modal: the day-1 admitting orders, read off the editable boxes so unsaved fixes count
@@ -2992,6 +3093,7 @@ function openIhomisFromHistory() {
   const v = k => document.getElementById('hist-'+k)?.value.trim() || '';
   if (!ADMIT_ORDER_FIELDS.some(([k]) => v(k))) { showToast('⚠️ No admitting orders saved for this patient'); return; }
   openIhomisModal({ name: p.name, ward: p.ward, room: p.room, physician: p.physician,
+    orderKind: orderKindFor(p.admitType, p.admObDelivery || p.obDelivery),
     admDx: v('admDx') || p.admDx || '',
     diet: v('admDiet'), ivf: v('admIvf'), labsOrdered: v('admLabsOrdered'), meds: v('admMeds'), plan: v('admPlan') });
 }
@@ -3356,6 +3458,7 @@ function abxSuggestions(px) {
     const date = stampLineDate(line) || fallback;
     return line.replace(/^\s*—[^:]*:\s*/, '').split(/[,;]|\bthen\b/i).map(body => ({ date, body }));
   }).forEach(({ date, body }) => {
+    if (/\b(eye|ophthalmic|ointment|oint|drops?|cream|topical)\b/i.test(body)) return;   // topical, not a course
     const isStop = STOP_RE.test(body), isShift = SHIFT_RE.test(body);
     const re = /[a-z][a-z0-9]*(?:-[a-z0-9]+)*/gi; let t; const hits = [];
     while ((t = re.exec(body))) {
