@@ -233,6 +233,9 @@ if ('serviceWorker' in navigator) {
   .ih-line.ih-done{opacity:.45}
   .ih-line.ih-done .ih-num{background:#2f9e6b;color:#fff}
   .ih-line.ih-just{opacity:1;border-color:#2f9e6b;background:rgba(47,158,107,.14)}
+  .ih-sec{display:flex;align-items:center;justify-content:space-between;margin:14px 2px 7px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--text3)}
+  .ih-sec:first-child{margin-top:0}
+  .ih-sec button{font-size:10px;padding:2px 8px;text-transform:none;letter-spacing:0}
 
   .empty-state{text-align:center;padding:60px 24px;color:var(--text3)}
   .empty-icon{font-size:40px;margin-bottom:12px;opacity:.4}
@@ -661,7 +664,7 @@ if ('serviceWorker' in navigator) {
           </div>
           <div class="form-group">
             <label>Delivery</label>
-            <select id="f-obDelivery" onchange="updateStdOrdersBtn()">
+            <select id="f-obDelivery" onchange="obDeliveryChanged()">
               <option value="">Select...</option>
               <option>Not yet delivered (in labor)</option>
               <option>NSD (normal spontaneous delivery)</option>
@@ -678,6 +681,49 @@ if ('serviceWorker' in navigator) {
               <option value="">Select...</option>
               <option>Cephalic</option><option>Breech</option><option>Transverse</option>
             </select>
+          </div>
+          <div class="form-group">
+            <label>Admitted to</label>
+            <select id="f-obAdmitTo" onchange="updateStdOrdersBtn(); autoUpdateHistory()">
+              <option value="">Select...</option>
+              <option>Labor room</option>
+              <option>Direct to DR</option>
+            </select>
+          </div>
+          <div class="section-head" style="margin-top:6px">⚡ ER intake — writes the Chief Complaint, HPI, PMH &amp; PE below</div>
+          <div class="form-group full">
+            <label>Chief Complaint</label>
+            <div class="nb-checks" id="ob-cc-checks"></div>
+            <input type="text" id="f-obCc" placeholder="Tick above — or type">
+          </div>
+          <div class="form-group">
+            <label>Onset (hours prior to admission)</label>
+            <input type="text" id="f-obOnset" placeholder="e.g. 6">
+          </div>
+          <div class="form-group full">
+            <label>Comorbidities</label>
+            <div class="nb-checks" id="ob-comorb-checks"></div>
+            <input type="text" id="f-obComorb" placeholder="Tick above — or type others">
+          </div>
+          <div class="form-group">
+            <label>FHT (bpm)</label>
+            <input type="text" id="f-obFht" placeholder="e.g. 140">
+          </div>
+          <div class="form-group">
+            <label>Fundic Height (cm)</label>
+            <input type="text" id="f-obFh" placeholder="e.g. 32">
+          </div>
+          <div class="form-group">
+            <label>IE — Cervical Dilatation (cm)</label>
+            <input type="text" id="f-obCx" placeholder="e.g. 6 (10 = fully dilated)">
+          </div>
+          <div class="form-group">
+            <label>IE — Effacement (%)</label>
+            <input type="text" id="f-obEff" placeholder="e.g. 80">
+          </div>
+          <div class="form-group">
+            <label>IE — Station</label>
+            <input type="text" id="f-obStation" placeholder="e.g. -1">
           </div>
           <div class="form-group">
             <label>Date Delivered</label>
@@ -806,7 +852,7 @@ if ('serviceWorker' in navigator) {
             <textarea id="f-cc" placeholder="Reason for admission, in the patient's own words..."></textarea>
           </div>
           <div class="form-group full">
-            <div class="label-row"><label>History of Present Illness (HPI)</label><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="copyHistoryField('f-hpi')">📋 Copy</button></div>
+            <div class="label-row"><label>History of Present Illness (HPI)</label><button type="button" class="btn btn-outline btn-sm" id="hpi-build-btn" style="display:none" tabindex="-1" onclick="rebuildHistory()" title="Re-write the Chief Complaint, HPI, PMH and PE from the OB / newborn fields (use after editing them by hand)">✨ Rebuild HPI</button><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="copyHistoryField('f-hpi')">📋 Copy</button></div>
             <textarea id="f-hpi" placeholder="Onset, duration, course, associated symptoms..."></textarea>
           </div>
           <div class="form-group full">
@@ -921,7 +967,7 @@ if ('serviceWorker' in navigator) {
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
-      <button class="btn btn-outline" id="ihomis-admission-btn" onclick="openIhomisFromAdmit()" title="Copy the Doctor's Order to iHOMIS one line at a time">📋 Orders → iHOMIS</button>
+      <button class="btn btn-outline" id="ihomis-admission-btn" onclick="openIhomisFromAdmit()" title="Copy the History (CC, HPI, PMH, PSH, ROS, PE) and the Doctor's Order to iHOMIS one line at a time">📋 Notes → iHOMIS</button>
       <button class="btn btn-outline" id="print-admission-btn" onclick="printAdmissionPacket()" title="Print History & PE + Doctor's Order">🖨️ Print</button>
       <button class="btn btn-primary" onclick="savePatient()">Save Patient</button>
     </div>
@@ -932,7 +978,7 @@ if ('serviceWorker' in navigator) {
 <div class="modal-overlay" id="ihomis-modal" style="z-index:1002">
   <div class="modal" style="max-width:640px">
     <div class="modal-header">
-      <div class="modal-title" id="ihomis-modal-title">Orders → iHOMIS</div>
+      <div class="modal-title" id="ihomis-modal-title">Notes → iHOMIS</div>
       <button class="modal-close" onclick="closeIhomisModal()">×</button>
     </div>
     <div class="modal-body">
@@ -961,7 +1007,7 @@ if ('serviceWorker' in navigator) {
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeHistoryModal()">Close</button>
       <button class="btn btn-outline" onclick="copyAllHistory()">📋 Copy All</button>
-      <button class="btn btn-outline" onclick="openIhomisFromHistory()" title="Copy the admitting Doctor's Order to iHOMIS one line at a time">📋 Orders → iHOMIS</button>
+      <button class="btn btn-outline" onclick="openIhomisFromHistory()" title="Copy the History (CC, HPI, PMH, PSH, ROS, PE) and the admitting Doctor's Order to iHOMIS one line at a time">📋 Notes → iHOMIS</button>
       <button class="btn btn-outline" onclick="printHistoryFromModal()" title="Print History &amp; PE">🖨️ Print</button>
       <button class="btn btn-primary" onclick="saveHistoryModal()">Save Changes</button>
     </div>
@@ -1048,6 +1094,19 @@ if ('serviceWorker' in navigator) {
     <div class="modal-body">
       <input type="hidden" id="abstract-id">
       <div class="form-grid">
+        <div class="form-group">
+          <label>Date of Discharge</label>
+          <input type="date" id="abs-disdate">
+        </div>
+        <div class="form-group">
+          <label id="abs-license-label">Physician License No.</label>
+          <input type="text" id="abs-license" placeholder="PRC License No." autocomplete="off">
+        </div>
+        <div class="form-group full">
+          <label>Hospital Chief License No.</label>
+          <input type="text" id="abs-chief-license" placeholder="PRC License No." autocomplete="off">
+          <div style="font-size:11px;color:var(--text3);margin-top:4px">License numbers are remembered per doctor — type each one once.</div>
+        </div>
         <div class="form-group full">
           <label>Final Diagnosis</label>
           <textarea id="abs-finaldx" placeholder="Final diagnosis for this abstract..."></textarea>
@@ -1314,8 +1373,12 @@ if ('serviceWorker' in navigator) {
       <div style="font-size:13px;color:var(--text2);margin-bottom:14px">Ward and bed save straight to the record. Add today's new findings. They stay as <strong style="color:#fbbf24">pending</strong> until you mark the patient charted — then they merge into the record with a date stamp.</div>
       <div class="form-grid">
         <div class="form-group full">
-          <label>New Signs &amp; Symptoms</label>
-          <textarea id="r-ss" placeholder="New or changed symptoms noted this round..."></textarea>
+          <label>New Symptoms <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3)">— S: what the patient reports</span></label>
+          <textarea id="r-sx" placeholder="e.g. No more fever, still with productive cough..."></textarea>
+        </div>
+        <div class="form-group full">
+          <label>New Signs / PE <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3)">— O: what you find on exam</span></label>
+          <textarea id="r-signs" placeholder="e.g. BP 120/80, T 37.1, (+) crackles R base..."></textarea>
         </div>
         <div class="form-group full">
           <label>Working Diagnosis / Assessment</label>
@@ -1374,6 +1437,7 @@ if ('serviceWorker' in navigator) {
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeRoundsModal()">Cancel</button>
       <button class="btn btn-outline" onclick="openHistoryModal(document.getElementById('rounds-id').value)">📜 History</button>
+      <button class="btn btn-outline" onclick="roundsModalOrdersToIhomis()" title="Copy the New Orders to iHOMIS Course in the Wards, one line at a time">📋 Orders → iHOMIS</button>
       <button class="btn btn-primary" onclick="saveRoundsNotes()">Save Notes</button>
     </div>
   </div>
@@ -1444,6 +1508,17 @@ const DOCTOR_MAP = {
   'mdcbriones@cllmmh.local': 'Dr. Maria Donna Camilla Briones',
 };
 const HOSPITAL_CHIEF = 'Dr. Jenellie Faith B. Ozoa';
+// PRC license numbers, shared by all staff through Firebase (doctorLicenses/<name key>). Typed once
+// in the Abstract form per doctor, then filled in automatically on abstracts and med certs.
+let doctorLicenses = {};
+function licKey(name) { return String(name || '').trim().toLowerCase().replace(/^dr\.?\s+/, '').replace(/[.#$\[\]\/]/g, '').replace(/\s+/g, '_'); }
+function licenseOf(name) { return (name && doctorLicenses[licKey(name)]) || ''; }
+async function saveLicense(name, lic) {
+  if (!name || !lic || lic === licenseOf(name)) return;
+  doctorLicenses[licKey(name)] = lic;
+  try { await db.ref('doctorLicenses/' + licKey(name)).set(lic); }
+  catch (e) { showToast('⚠️ License No. printed but could not be saved for next time'); }
+}
 function doctorName(email) { return DOCTOR_MAP[(email||'').toLowerCase()] || email || ''; }
 // Full staff roster shown in the Admitting Physician dropdown and the toolbar filter — a plain
 // text field previously meant new/other doctors were easy to typo or omit, and the toolbar
@@ -1478,6 +1553,16 @@ function isAdmin() { return MED_ABBREV_ADMIN_EMAILS.includes(currentUserEmail); 
    Keys are lowercase; lookup is case-insensitive so doctors can keep typing however they like. */
 const MED_ABBREV_MAP = {
   'azith': 'Azithromycin',
+  'azithro': 'Azithromycin',
+  // antibiotic shorthand the ABX tracker already recognises (2026-12-07)
+  'ceftri': 'Ceftriaxone',
+  'cefur': 'Cefuroxime',
+  'ampi': 'Ampicillin',
+  'clarith': 'Clarithromycin',
+  'clari': 'Clarithromycin',
+  'moxi': 'Moxifloxacin',
+  'doxy': 'Doxycycline',
+  'cotri': 'Cotrimoxazole',
   'nac': 'Acetylcysteine (NAC)',
   'piptaz': 'Piperacillin-Tazobactam',
   'salb': 'Salbutamol',
@@ -1779,10 +1864,35 @@ function sortLabsPending() {
 }
 
 function toggleLabPending(name) {
-  if (currentLabsPending.includes(name)) currentLabsPending = currentLabsPending.filter(n => n !== name);
-  else { currentLabsPending.push(name); sortLabsPending(); }
+  if (currentLabsPending.includes(name)) { currentLabsPending = currentLabsPending.filter(n => n !== name); roundsLabOrdered(name, false); }
+  else { currentLabsPending.push(name); sortLabsPending(); roundsLabOrdered(name, true); }
   renderLabsPicker();
   renderLabsPendingList();
+}
+
+/* Rounds: labs ticked/added in the picker this round go into New Orders as ONE line,
+   "Diagnostics/Imaging: CBC, Urinalysis", kept in step as labs are added or un-ticked (labs that
+   were already pending before this round are not re-ordered). The line is found again on reopen. */
+const ROUNDS_LAB_PREFIX = 'Diagnostics/Imaging: ';
+let roundsNewLabs = [], roundsLabLine = '';
+function initRoundsLabOrders() {
+  const line = document.getElementById('r-orders').value.split('\n').find(l => l.startsWith(ROUNDS_LAB_PREFIX)) || '';
+  roundsLabLine = line;
+  roundsNewLabs = line ? line.slice(ROUNDS_LAB_PREFIX.length).split(',').map(x => x.trim()).filter(Boolean) : [];
+}
+function roundsLabOrdered(name, on) {
+  if (labsPickerTarget !== 'r') return;
+  if (on) { if (!roundsNewLabs.includes(name)) roundsNewLabs.push(name); }
+  else { if (!roundsNewLabs.includes(name)) return; roundsNewLabs = roundsNewLabs.filter(n => n !== name); }
+  const el = document.getElementById('r-orders');
+  const newLine = roundsNewLabs.length ? ROUNDS_LAB_PREFIX + roundsNewLabs.join(', ') : '';
+  const lines = el.value.split('\n');
+  const at = roundsLabLine ? lines.indexOf(roundsLabLine) : -1;
+  if (at >= 0) { if (newLine) lines[at] = newLine; else lines.splice(at, 1); }
+  else if (newLine) { while (lines.length && !lines[lines.length - 1].trim()) lines.pop(); lines.push(newLine); }
+  el.value = lines.join('\n').replace(/^\n+/, '');
+  roundsLabLine = newLine;
+  updateMedsPreview('r-orders', 'r-orders-preview');
 }
 
 async function addCustomLabFromSearch() {
@@ -1794,7 +1904,7 @@ async function addCustomLabFromSearch() {
   // shared-list save below succeeds — otherwise a failed/slow write left the click looking
   // like it did nothing, and a retry would wrongly skip the save (name already in the local
   // list from the first attempt) while still never having reached the database.
-  if (!currentLabsPending.includes(name)) { currentLabsPending.push(name); sortLabsPending(); }
+  if (!currentLabsPending.includes(name)) { currentLabsPending.push(name); sortLabsPending(); roundsLabOrdered(name, true); }
   if (el) el.value = '';
   renderLabsPicker();
   renderLabsPendingList();
@@ -1849,6 +1959,7 @@ function confirmLabResult(name) {
 }
 function removeLabPending(name) {
   currentLabsPending = currentLabsPending.filter(n => n !== name);
+  roundsLabOrdered(name, false);
   renderLabsPicker();
   renderLabsPendingList();
 }
@@ -2071,6 +2182,7 @@ function startCensus() {
   db.ref('.info/connected').on('value', snap => {
     setConn(snap.val(), snap.val() ? 'Live — synced' : 'Reconnecting...');
   });
+  db.ref('doctorLicenses').on('value', snap => { doctorLicenses = snap.val() || {}; }, () => {});
   db.ref('medAbbrev').on('value', snap => {
     customMedAbbrev = snap.val() || {};
     if (document.getElementById('medabbrev-modal').classList.contains('open')) renderMedAbbrevList();
@@ -2360,7 +2472,7 @@ function renderRounds() {
       const pendRows = [['ss','S&S'],['dx','Dx'],['labsOrdered','Labs Ord'],['labs','Labs'],['orders','Orders'],['plan','Plan'],['remarks','Note']]
         .map(([k,lbl]) => pend[k] ? `<div class="card-field${k==='dx'?' dx-current':''}"><span class="field-label">${lbl}</span><span class="field-value">${esc(expandIfMeds(k,pend[k]))}</span></div>` : '').join('');
       const pendBlock = (st === 'pending' && pendRows)
-        ? `<div class="pending-block"><div class="pending-block-title" style="display:flex;align-items:center;justify-content:space-between">🆕 Pending — not yet charted<button class="btn btn-outline btn-sm" style="font-size:10px;padding:2px 8px" onclick="copySoap('${p.id}')">📋 Copy SOAP</button></div>${pendRows}</div>` : '';
+        ? `<div class="pending-block"><div class="pending-block-title" style="display:flex;align-items:center;justify-content:space-between">🆕 Pending — not yet charted<span style="display:inline-flex;gap:6px"><button class="btn btn-outline btn-sm" style="font-size:10px;padding:2px 8px" onclick="copySoap('${p.id}')">📋 Copy SOAP</button>${pend.orders ? `<button class="btn btn-outline btn-sm" style="font-size:10px;padding:2px 8px" onclick="roundsOrdersToIhomis('${p.id}')" title="Copy the new orders to iHOMIS Course in the Wards, one line at a time">📋 Orders</button>` : ''}</span></div>${pendRows}</div>` : '';
       // full chart shown read-only, like bringing the chart to the bedside
       const chart = [['ss','S&S'],['dx','Dx'],['labsOrdered','Labs Ord'],['labs','Labs'],['meds','Meds/Ord'],['plan','Plan'],['remarks','Note']]
         .map(([k,lbl]) => cardFieldHTML(p, k, lbl, k==='dx'?' dx-current':'') + (k === 'dx' ? dietIvfWtRowsHTML(p) : '') + (k === 'meds' ? abxRowHTML(p) : '')).join('');
@@ -2403,7 +2515,10 @@ function openRoundsModal(id) {
   document.getElementById('r-priority').checked = !!p.priority;
   document.getElementById('r-mgh').checked = !!p.mgh;
   const pend = p.round?.pending || {};
-  document.getElementById('r-ss').value = pend.ss || '';
+  // older pending notes kept symptoms and signs in one box — they open in Symptoms
+  const split = pend.sx !== undefined || pend.signs !== undefined;
+  document.getElementById('r-sx').value = split ? (pend.sx || '') : (pend.ss || '');
+  document.getElementById('r-signs').value = split ? (pend.signs || '') : '';
   // Diagnosis/Assessment is a running working dx, not an append log — default to the current
   // value (or the in-progress pending edit, or the admitting dx if nothing's been set yet)
   document.getElementById('r-dx').value = pend.dx || p.dx || p.admDx || '';
@@ -2418,6 +2533,7 @@ function openRoundsModal(id) {
   updateMedsPreview('r-plan','r-plan-preview');
   updateMedsPreview('r-remarks','r-remarks-preview');
   initLabsPicker('r', pend.labsPending || p.labsPending || parseLabsOrderedFallback(pend.labsOrdered || p.labsOrdered));
+  initRoundsLabOrders();
   initAbxEditor('r', p.abx);
   resetDxPicker('r-dx');
   scrollModalTop('rounds-modal');
@@ -2427,14 +2543,20 @@ function closeRoundsModal() { document.getElementById('rounds-modal').classList.
 function copySoap(id) {
   const p = patients[id]; if (!p) return;
   const pend = p.round?.pending || {};
+  const split = pend.sx !== undefined || pend.signs !== undefined;
+  const sx = split ? pend.sx : pend.ss;     // older notes: everything was in one S&S box
+  // every line after the first sits indented under its letter
+  const block = (...parts) => parts.filter(Boolean).join('\n').split('\n').map(l => l.trim()).filter(Boolean).join('\n   ');
+  const obj = block(split ? pend.signs : '', pend.labs);
   const lines = [];
-  if (pend.ss)     lines.push('S: ' + pend.ss);
-  if (pend.labs)   lines.push('O: ' + pend.labs);
-  if (pend.dx)     lines.push('A: ' + pend.dx);
-  const planParts = [pend.orders, pend.plan].filter(Boolean).join('\n   ');
+  if (sx)       lines.push('S: ' + block(sx));
+  if (obj)      lines.push('O: ' + obj);
+  if (pend.dx)  lines.push('A: ' + block(pend.dx));
+  const planParts = block(pend.orders, pend.plan);
   lines.push('P: ' + (planParts || 'Continue present management'));
   if (pend.remarks) lines.push('\nNotes: ' + pend.remarks);
-  const text = lines.join('\n');
+  // abbreviations spelled out (Azith → Azithromycin) — what goes into the chart is the full name
+  const text = expandMeds(lines.join('\n'));
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text)
       .then(() => showToast('📋 SOAP note copied — paste into iHOMIS'))
@@ -2455,7 +2577,8 @@ function fallbackCopy(text, msg) {
    discharges), so they're linked rather than merged: the baby carries motherId, the mother's
    card grows a "👶 Admit Newborn" button that opens a pre-filled newborn form. Twins = press
    it twice. Everything below the type tabs is just extra fields on the same patient record. */
-const OB_FIELDS = ['obG','obP','obTpal','obLmp','obEdc','obAog','obDelivery','obPresentation','obDelDate','obDelTime',
+const OB_FIELDS = ['obG','obP','obTpal','obLmp','obEdc','obAog','obDelivery','obPresentation','obAdmitTo',
+                   'obCc','obOnset','obComorb','obFht','obFh','obCx','obEff','obStation','obDelDate','obDelTime',
                    'obBow','obPerineum','obBloodLoss','obPlacenta','obAnesthesia','obIndication','obPrenatal'];
 const NB_FIELDS = ['nbMotherName','nbBirthDate','nbBirthTime','nbWeight','nbLength','nbHeadCirc','nbChestCirc',
                    'nbApgar1','nbApgar5','nbAog','nbMaturity','nbGrowth','nbDelivery','nbProphylaxis','nbScreening'];
@@ -2500,9 +2623,15 @@ function setAdmitType(t) {
     if (!pr.value.trim()) pr.value = NB_PROPH_ITEMS.map(([lbl]) => lbl).join(', ');
     if (!sc.value.trim()) sc.value = NB_SCREEN_GROUPS.map(([, , opts]) => opts[0]).join('; ');
   }
+  // CC / HPI / PMH / PE written for the previous type are stale the moment the type changes
+  HIST_AUTO_KEYS.forEach(k => { const el = document.getElementById('f-' + k); if (el && lastAutoHist[k] && el.value.trim() === lastAutoHist[k]) el.value = ''; });
+  lastAutoHist = {};
+  document.getElementById('hpi-build-btn').style.display = t === 'general' ? 'none' : '';
   autoUpdateFormatDx();
   updateStdOrdersBtn();
   syncNbChecks();
+  syncChipFields();
+  autoUpdateHistory();
 }
 
 // LMP → EDC by Naegele's rule (LMP + 1 year − 3 months + 7 days), and AOG in completed
@@ -2631,6 +2760,12 @@ function buildAdmDxFromFormat() {
     el.addEventListener('input', autoUpdateFormatDx);
     el.addEventListener('change', autoUpdateFormatDx);
   });
+  [...OB_FIELDS, ...NB_FIELDS, 'sex', 'age', 'age-unit'].forEach(f => {
+    const el = document.getElementById('f-'+f);
+    if (!el) return;
+    el.addEventListener('input', () => { if (f === 'obCc' || f === 'obComorb') syncChipFields(); autoUpdateHistory(); });
+    el.addEventListener('change', () => autoUpdateHistory());
+  });
   // once a person picks a Sex themselves, it's no longer ours to withdraw
   document.getElementById('f-sex')?.addEventListener('change', () => { sexAutoSet = false; });
   // and if the doctor clears the box, the next keystroke in any field re-adopts it
@@ -2657,7 +2792,7 @@ function openAdmitNewbornModal(motherId) {
   document.getElementById('f-age').value = '0';
   document.getElementById('f-age-unit').value = 'mo';
   // carry the delivery details across so they aren't retyped on the baby's chart
-  const today = new Date().toISOString().split('T')[0];
+  const today = localDateStr(Date.now());
   document.getElementById('f-nbBirthDate').value = m.obDelDate || today;
   document.getElementById('f-nbBirthTime').value = m.obDelTime || '';
   // a mother still charted in labor has just delivered — NSD unless someone changes it (saving the
@@ -2665,6 +2800,7 @@ function openAdmitNewbornModal(motherId) {
   document.getElementById('f-nbDelivery').value = (m.obDelivery && !/not yet/i.test(m.obDelivery) && !/abortion/i.test(m.obDelivery))
     ? m.obDelivery : 'NSD (normal spontaneous delivery)';
   autoUpdateFormatDx();
+  autoUpdateHistory();
   document.getElementById('modal-title').textContent = '👶 Admit Newborn of ' + (m.name || '');
   showToast('Newborn form pre-filled from the mother — fill in the birth details');
 }
@@ -2892,6 +3028,9 @@ const ORDER_SETS = {
     plan: 'Encourage breastfeeding / rooming-in; perineal care',
     monitoring: ['Monitoring: VS q15 min x 1 hr, then q30 min x 1 hr, then q4h; watch for vaginal bleeding; fundal massage', 'Refer accordingly.']
   },
+  // Direct to DR — one order: delivery-room (prepartum) orders, then "Postpartum Orders:" and the
+  // postpartum set. The boxes hold the postpartum orders; the prepartum lines come from the labor set.
+  directDR: null,   // filled in below from postpartum
   newborn: {
     label: 'newborn',
     diet: 'Exclusive breastfeeding on demand', ivf: '', labs: ['Newborn Screening', 'Newborn Hearing Screening'],
@@ -2900,10 +3039,13 @@ const ORDER_SETS = {
     monitoring: ['Monitoring: VS q4h; watch for jaundice, cyanosis, poor suck', 'Refer accordingly.']
   }
 };
-// which set applies: newborn, a mother in labor, or a mother delivered vaginally ('' = general orders)
-function orderKindFor(admitType, obDelivery) {
+ORDER_SETS.directDR = { ...ORDER_SETS.postpartum, label: 'Direct-to-DR', prepartum: true };
+// which set applies: newborn, a mother brought Direct to DR, a mother in labor, or a mother delivered
+// vaginally ('' = general orders)
+function orderKindFor(admitType, obDelivery, obAdmitTo) {
   if (admitType === 'newborn') return 'newborn';
   if (admitType !== 'parturient') return '';
+  if (obAdmitTo === 'Direct to DR' && (!obDelivery || obDelivery === OB_IN_LABOR || /^(NSD|Assisted|Breech)/.test(obDelivery))) return 'directDR';
   if (obDelivery === OB_IN_LABOR) return 'labor';
   if (/^(NSD|Assisted|Breech)/.test(obDelivery || '')) return 'postpartum';
   return '';
@@ -2922,7 +3064,14 @@ function doctorsOrderLines(d) {
   const bedOrWard = d.room || wardMap[d.ward]?.label || d.ward || '—';
   const physicianName = (d.physician||'').trim();
   const physicianWithTitle = physicianName ? (/^dr\.?\s/i.test(physicianName) ? physicianName : `Dr. ${physicianName}`) : '—';
-  const head = d.postpartumOnly ? ['Postpartum Orders:'] : [
+  // Direct to DR: one Doctor's Order — the prepartum (delivery room) orders, then the postpartum set
+  const pre = ORDER_SETS.labor;
+  const head = d.postpartumOnly ? ['Postpartum Orders:'] : set?.prepartum ? [
+    'Admit pt to Delivery room.',
+    'Secure consent to care and management.',
+    d.admDx ? `Admitting Diagnosis: ${d.admDx}` : '',
+    'Diet: ' + pre.diet, 'IVF: ' + pre.ivf, ...pre.monitoring,
+    'Postpartum Orders:'] : [
     set?.admitLine || `Admit to ${bedOrWard} under the service of ${physicianWithTitle}.`,
     'Secure consent to care and management.',
     d.admDx ? `Admitting Diagnosis: ${d.admDx}` : ''];
@@ -2984,7 +3133,7 @@ function printHistoryFromModal() {
   ADMIT_ORDER_FIELDS.forEach(([k]) => { ao[k] = document.getElementById('hist-'+k)?.value.trim() || ''; });
   let html = buildHistoryPEPageHTML(d);
   if (ADMIT_ORDER_FIELDS.some(([k]) => ao[k])) {
-    html += buildDoctorsOrderPageHTML({ ...d, orderKind: orderKindFor(p.admitType, p.admObDelivery || p.obDelivery), diet: ao.admDiet, ivf: ao.admIvf, labsOrdered: ao.admLabsOrdered, meds: ao.admMeds, plan: ao.admPlan });
+    html += buildDoctorsOrderPageHTML({ ...d, orderKind: orderKindFor(p.admitType, p.admObDelivery || p.obDelivery, p.obAdmitTo), diet: ao.admDiet, ivf: ao.admIvf, labsOrdered: ao.admLabsOrdered, meds: ao.admMeds, plan: ao.admPlan });
   }
   openPrintWindow(html, `History & PE — ${d.name||''}`);
 }
@@ -3010,9 +3159,10 @@ function admitFormOrderData() {
   };
   HNP_PRINT_FIELDS.forEach(([k]) => { const el = document.getElementById('f-'+k); if (el) d[k] = el.value.trim(); });
   d.admitType = currentAdmitType;
-  d.orderKind = orderKindFor(currentAdmitType, document.getElementById('f-obDelivery').value);
+  d.orderKind = orderKindFor(currentAdmitType, document.getElementById('f-obDelivery').value, document.getElementById('f-obAdmitTo').value);
   d.isEdit = !!document.getElementById('edit-id').value;
   // an already-admitted mother now delivered: her new orders are the postpartum set, not an admission
+  // (a Direct-to-DR mother keeps the whole prepartum + postpartum order — kind 'directDR', not this)
   if (d.isEdit && d.orderKind === 'postpartum') {
     d.postpartumOnly = true;
     d.meds = latestLogEntry(d.meds); d.plan = latestLogEntry(d.plan);
@@ -3052,6 +3202,7 @@ function toggleNbProph(i, on) {
   el.value = NB_PROPH_ITEMS.map(([, re]) => parts.find(p => re.test(p))).filter(Boolean)
     .concat(parts.filter(p => !NB_PROPH_ITEMS.some(([, re]) => re.test(p)))).join(', ');
   syncNbChecks();
+  autoUpdateHistory();
 }
 // each group (NBS / Hearing) holds one status at a time; unticking clears it
 function setNbScreen(g, j, on) {
@@ -3060,6 +3211,7 @@ function setNbScreen(g, j, on) {
   el.value = NB_SCREEN_GROUPS.map(([, re, opts], gi) => gi === g ? (on ? opts[j] : null) : parts.find(p => re.test(p)))
     .filter(Boolean).concat(parts.filter(p => !NB_SCREEN_GROUPS.some(([, re]) => re.test(p)))).join('; ');
   syncNbChecks();
+  autoUpdateHistory();
 }
 function syncNbChecks() {
   const proph = nbParts(document.getElementById('f-nbProphylaxis')?.value, /\s*,\s*/);
@@ -3071,11 +3223,204 @@ function syncNbChecks() {
     const cur = scr.find(p => re.test(p)) || '';
     cb.checked = cur.toLowerCase().startsWith(opts[j].toLowerCase());
   });
+}renderNbChecks();
+
+/* ===== OB ER-INTAKE TICK BOXES (Chief Complaint, Comorbidities) — same idea as the newborn ones ===== */
+const CHIP_FIELDS = {
+  obCc: { box: 'ob-cc-checks', items: [['Labor pains', /labou?r\s*pains?/i], ['Bloody show', /bloody\s*show/i],
+                                        ['Watery vaginal discharge', /watery|leaking|bag of water/i], ['Vaginal bleeding', /vaginal\s*bleed/i]] },
+  obComorb: { box: 'ob-comorb-checks', none: 0,
+              items: [['None', /^(none|no known)/i], ['Hypertension', /hypertens|\bhpn\b|\bpih\b|pre-?eclamp/i],
+                      ['Gestational diabetes', /diabet|\bgdm\b|\bdm\b/i], ['Asthma', /asthma/i], ['Anemia', /an(a)?emi/i]] }
+};
+function renderChipFields() {
+  Object.entries(CHIP_FIELDS).forEach(([key, cfg]) => {
+    const box = document.getElementById(cfg.box); if (!box) return;
+    box.innerHTML = cfg.items.map(([lbl], i) =>
+      `<label class="nb-check"><input type="checkbox" data-chip="${key}-${i}" onchange="toggleChip('${key}', ${i}, this.checked)">${esc(lbl)}</label>`).join('');
+  });
+  syncChipFields();
 }
-renderNbChecks();
+function toggleChip(key, i, on) {
+  const cfg = CHIP_FIELDS[key], el = document.getElementById('f-' + key);
+  let parts = nbParts(el.value, /\s*,\s*/).filter(p => !cfg.items[i][1].test(p));
+  if (on) {
+    // "None" and a real comorbidity can't both be ticked
+    if (cfg.none !== undefined) parts = i === cfg.none ? parts.filter(p => !cfg.items.some(([, re]) => re.test(p)))
+                                                       : parts.filter(p => !cfg.items[cfg.none][1].test(p));
+    parts.push(cfg.items[i][0]);
+  }
+  el.value = cfg.items.map(([, re]) => parts.find(p => re.test(p))).filter(Boolean)
+    .concat(parts.filter(p => !cfg.items.some(([, re]) => re.test(p)))).join(', ');
+  syncChipFields();
+  autoUpdateHistory();
+}
+function syncChipFields() {
+  Object.entries(CHIP_FIELDS).forEach(([key, cfg]) => {
+    const parts = nbParts(document.getElementById('f-' + key)?.value, /\s*,\s*/);
+    document.querySelectorAll(`#${cfg.box} input`).forEach(cb => {
+      cb.checked = parts.some(p => cfg.items[+cb.dataset.chip.split('-')[1]][1].test(p));
+    });
+  });
+}
+renderChipFields();
+
+/* ===== GENERATED HISTORY (Chief Complaint, HPI, PMH, PE) for Parturient + Newborn admissions =====
+   The ER enters only the essentials (OB score, dates, complaint, comorbidities, FHT/FH/IE; or the
+   newborn's birth details), and the narrative is written from them in the usual chart style. Same
+   rule as the Admitting Dx: a box keeps updating while it still holds what was last written there;
+   once someone edits it by hand it is theirs (✨ Rebuild HPI re-writes it on purpose). Nothing is
+   written that wasn't entered — no assumed findings. */
+const HIST_AUTO_KEYS = ['cc', 'hpi', 'pmh', 'pe'];
+let lastAutoHist = {};
+const capFirst = t => t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+const listJoin = a => a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+const aOrAn = w => /^(8|11|18|8\d)\b|^[aeiou]/i.test(w) ? 'an' : 'a';
+function fmtTime(t) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); if (!m) return t || '';
+  const h = +m[1]; return (h % 12 || 12) + ':' + m[2] + (h < 12 ? ' AM' : ' PM');
+}
+function lowerChip(key, label) {   // "Hypertension" → "hypertension", typed acronyms ("HPN") kept
+  return CHIP_FIELDS[key].items.some(([l]) => l === label) ? label.toLowerCase() : label;
+}
+function comorbSentence(text, subject) {   // subject: 'She' / 'Mother'
+  const parts = nbParts(text, /\s*,\s*/);
+  if (!parts.length) return '';
+  if (parts.every(p => /^(none|no known)/i.test(p))) return subject + ' has no known comorbidities.';
+  return subject + ' is a known case of ' + listJoin(parts.filter(p => !/^(none|no known)/i.test(p)).map(p => lowerChip('obComorb', p))) + '.';
+}
+function deliveryWord(v) { return (v || '').replace(/\s*\(.*\)/, '').replace(/^Assisted — /, ''); }
+
+function composeObHistory() {
+  const v = id => (document.getElementById('f-' + id)?.value || '').trim();
+  const d = {}; OB_FIELDS.forEach(k => { d[k] = v(k); });
+  const out = {};
+  if (d.obCc) out.cc = d.obCc;
+  if (d.obComorb) out.pmh = /^(none|no known)/i.test(d.obComorb) ? 'No known comorbidities.' : d.obComorb;
+  // PE
+  const unit = (x, u) => x + (new RegExp(u, 'i').test(x) ? '' : ' ' + u);
+  const pe = [];
+  const top = [d.obFht ? 'FHT ' + unit(d.obFht, 'bpm') : '', d.obFh ? 'FH ' + unit(d.obFh, 'cm') : ''].filter(Boolean).join(', ');
+  if (top) pe.push(top);
+  const ie = [
+    d.obCx ? (/^(10|full)/i.test(d.obCx) ? 'fully dilated' : 'cervix ' + unit(d.obCx, 'cm') + ' dilated') : '',
+    d.obEff ? d.obEff.replace(/\s*%?$/, '%') + ' effaced' : '',
+    d.obStation ? 'station ' + d.obStation : '',
+    d.obBow ? 'BOW ' + d.obBow : '',
+    d.obPresentation ? d.obPresentation.toLowerCase() + ' presentation' : ''].filter(Boolean);
+  if (ie.length) pe.push('IE: ' + capFirst(ie.join(', ')));
+  if (pe.length) out.pe = pe.join('\n');
+  // HPI — needs at least the OB score or the AOG to say who she is
+  if (!d.obG && !d.obAog) return out;
+  const age = v('age'), ageMo = v('age-unit') === 'mo';
+  const who = [age && !ageMo ? age + '-year-old' : '', obScoreDx(d)].filter(Boolean).join(' ');
+  const dating = [
+    d.obAog ? d.obAog + (/\baog\b/i.test(d.obAog) ? '' : ' AOG') + (d.obLmp ? ' by LMP of ' + fmtDate(d.obLmp) : '') : (d.obLmp ? 'LMP of ' + fmtDate(d.obLmp) : ''),
+    d.obEdc ? 'EDC ' + fmtDate(d.obEdc) : ''].filter(Boolean).join(', ');
+  const ccs = nbParts(d.obCc, /\s*,\s*/).map(c => lowerChip('obCc', c));
+  const s = [];
+  const subj = [who, dating].filter(Boolean).join(', ');
+  s.push('Case of ' + aOrAn(subj) + ' ' + subj + (ccs.length ? ', who came in due to ' + listJoin(ccs) : '') + '.');
+  if (ccs.length) {
+    const on = d.obOnset;
+    const when = !on ? 'prior to admission'
+      : /^\d+(\.\d+)?$/.test(on) ? on + ' hour' + (on === '1' ? '' : 's') + ' prior to admission'
+      : /prior|pta|ago/i.test(on) ? on : on + ' prior to admission';
+    const pains = ccs.find(c => /labou?r pains?/i.test(c)), others = ccs.filter(c => c !== pains);
+    s.push(capFirst(when) + ', patient ' + (pains ? 'experienced ' + pains + (others.length ? ', associated with ' + listJoin(others) : '') : 'noted ' + listJoin(others)) + '.');
+  }
+  if (d.obPrenatal) s.push('Prenatal check-ups: ' + d.obPrenatal.replace(/\.\s*$/, '') + '.');
+  const cm = comorbSentence(d.obComorb, 'She'); if (cm) s.push(cm);
+  const delivered = d.obDelivery && d.obDelivery !== OB_IN_LABOR && !/abortion/i.test(d.obDelivery);
+  if (d.obAdmitTo === 'Direct to DR') s.push('She was brought directly to the delivery room.');
+  else if (d.obDelivery === OB_IN_LABOR || d.obAdmitTo === 'Labor room') s.push('Hence, she was admitted for labor and delivery.');
+  if (delivered && d.obDelDate) {
+    const babies = linkedBabies(v('edit-id'));
+    s.push('She delivered via ' + deliveryWord(d.obDelivery) + (babies.length ? ' to ' + babies.map(b => 'a ' + babyDx(b).toLowerCase()).join(' and ') : '')
+      + ' on ' + fmtDate(d.obDelDate) + (d.obDelTime ? ' at ' + fmtTime(d.obDelTime) : '') + '.');
+  }
+  out.hpi = s.join(' ');
+  return out;
+}
+
+function composeNbHistory() {
+  const v = id => (document.getElementById('f-' + id)?.value || '').trim();
+  const out = {};
+  const mat = v('nbMaturity'), sex = v('sex');
+  if (!v('nbBirthDate') && !v('nbWeight') && !mat) return out;
+  const growth = v('nbGrowth').replace(/\s*\(.*\)/, '');
+  const mom = patients[v('motherId')];
+  const s = [];
+  let first = 'Patient is a live ' + [mat ? mat.toLowerCase() : '', 'baby', sex === 'Male' ? 'boy' : sex === 'Female' ? 'girl' : ''].filter(Boolean).join(' ') + ' born';
+  if (v('nbBirthDate')) first += ' on ' + fmtDate(v('nbBirthDate')) + (v('nbBirthTime') ? ' at ' + fmtTime(v('nbBirthTime')) : '');
+  if (v('nbDelivery')) first += ' via ' + deliveryWord(v('nbDelivery'));
+  if (mom) {
+    const momWho = [mom.age && mom.ageUnit !== 'mo' ? mom.age + '-year-old' : '', obScoreDx(mom)].filter(Boolean).join(' ');
+    if (momWho) first += ' to ' + aOrAn(momWho) + ' ' + momWho + ' mother';
+  }
+  s.push(first + '.');
+  const meas = [v('nbWeight') ? 'birth weight of ' + v('nbWeight') + ' g' : '', v('nbLength') ? 'length of ' + v('nbLength') + ' cm' : ''].filter(Boolean);
+  if (meas.length) s.push('Baby had a ' + listJoin(meas) + '.');
+  if (v('nbApgar1') || v('nbApgar5')) s.push('APGAR scores were ' + (v('nbApgar1') || '—') + ' and ' + (v('nbApgar5') || '—') + ' at 1 and 5 minutes.');
+  if (v('nbAog')) s.push('AOG ' + v('nbAog') + (growth ? ', ' + growth : '') + '.');
+  if (v('nbProphylaxis')) s.push('Given ' + v('nbProphylaxis') + '.');
+  if (mom) {
+    if (mom.obBow) s.push('Rupture of membranes: ' + mom.obBow.replace(/\.\s*$/, '') + '.');
+    const cm = comorbSentence(mom.obComorb, 'Mother'); if (cm) s.push(cm);
+    if (mom.obPrenatal) s.push('Maternal prenatal check-ups: ' + mom.obPrenatal.replace(/\.\s*$/, '') + '.');
+  }
+  s.push('Hence, admitted for newborn care.');
+  out.hpi = s.join(' ');
+  const pe = [];
+  const anth = [v('nbWeight') ? 'BW ' + v('nbWeight') + ' g' : '', v('nbLength') ? 'BL ' + v('nbLength') + ' cm' : '',
+                v('nbHeadCirc') ? 'HC ' + v('nbHeadCirc') + ' cm' : '', v('nbChestCirc') ? 'CC ' + v('nbChestCirc') + ' cm' : ''].filter(Boolean).join(', ');
+  if (anth) pe.push(anth);
+  if (v('nbApgar1') || v('nbApgar5')) pe.push('APGAR ' + (v('nbApgar1') || '—') + ', ' + (v('nbApgar5') || '—'));
+  const cls = [v('nbAog'), mat, growth].filter(Boolean).join(', ');
+  if (cls) pe.push(cls);
+  if (pe.length) out.pe = pe.join('\n');
+  return out;
+}
+function composeHistory() {
+  return currentAdmitType === 'parturient' ? composeObHistory() : currentAdmitType === 'newborn' ? composeNbHistory() : {};
+}
+function autoUpdateHistory(force) {
+  if (currentAdmitType === 'general') return;
+  const gen = composeHistory();
+  HIST_AUTO_KEYS.forEach(k => {
+    const el = document.getElementById('f-' + k), v = gen[k];
+    if (!el || !v) return;
+    const cur = el.value.trim();
+    if (force === true || !cur || cur === lastAutoHist[k]) { el.value = v; lastAutoHist[k] = v; }
+  });
+}
+// an opened chart whose boxes still match what the fields would write keeps updating with them
+function primeHistoryAuto() {
+  lastAutoHist = {};
+  const gen = composeHistory();
+  HIST_AUTO_KEYS.forEach(k => { const el = document.getElementById('f-' + k); if (el && gen[k] && el.value.trim() === gen[k]) lastAutoHist[k] = gen[k]; });
+}
+function rebuildHistory() {
+  const gen = composeHistory();
+  if (!HIST_AUTO_KEYS.some(k => gen[k])) { showToast('Fill in a few of the OB / newborn fields first.'); return; }
+  const hand = HIST_AUTO_KEYS.filter(k => { const el = document.getElementById('f-' + k); return gen[k] && el.value.trim() && el.value.trim() !== gen[k] && el.value.trim() !== lastAutoHist[k]; });
+  if (hand.length && !confirm('Replace what was typed by hand in ' + hand.map(k => ({ cc: 'Chief Complaint', hpi: 'HPI', pmh: 'PMH', pe: 'PE' })[k]).join(', ') + '?')) return;
+  autoUpdateHistory(true);
+  showToast('✓ History re-written from the fields above');
+}
+// Delivery changed: a new admission arriving already delivered came Direct to DR; one in labor, to the labor room
+function obDeliveryChanged() {
+  const del = document.getElementById('f-obDelivery').value, to = document.getElementById('f-obAdmitTo');
+  if (!document.getElementById('edit-id').value && !to.value) {
+    if (del === OB_IN_LABOR) to.value = 'Labor room';
+    else if (/^(NSD|Assisted|Breech)/.test(del)) to.value = 'Direct to DR';
+  }
+  updateStdOrdersBtn();
+  autoUpdateHistory();
+}
 
 /* ===== ⚡ STANDARD ORDERS BUTTON (Admit / Edit form, Parturient + Newborn tabs) ===== */
-function stdOrdersKind() { return orderKindFor(currentAdmitType, document.getElementById('f-obDelivery')?.value); }
+function stdOrdersKind() { return orderKindFor(currentAdmitType, document.getElementById('f-obDelivery')?.value, document.getElementById('f-obAdmitTo')?.value); }
 function updateStdOrdersBtn() {
   const row = document.getElementById('std-orders-row'); if (!row) return;
   row.style.display = (currentAdmitType === 'parturient' || currentAdmitType === 'newborn') ? '' : 'none';
@@ -3125,7 +3470,8 @@ function splitForIhomis(line, max = IHOMIS_MAX) {
   const parts = [];
   let rest = line.trim();
   while (rest.length > max) {
-    let cut = Math.max(rest.lastIndexOf('; ', max - 1), rest.lastIndexOf(', ', max - 1));
+    let cut = rest.lastIndexOf('. ', max - 1);
+    if (cut < max * 0.5) cut = Math.max(rest.lastIndexOf('; ', max - 1), rest.lastIndexOf(', ', max - 1));
     if (cut < max * 0.5) cut = rest.lastIndexOf(' ', max - 1);
     if (cut <= 0) cut = max - 1;
     parts.push(rest.slice(0, cut + 1).trim());
@@ -3135,24 +3481,52 @@ function splitForIhomis(line, max = IHOMIS_MAX) {
   return parts;
 }
 
-function buildIhomisLines(d) {
+// any block of text → one iHOMIS box per line (lines over 255 characters split into parts)
+function textToIhomisLines(text, sec = '') {
   const out = [];
-  doctorsOrderLines(d).forEach(li => {
-    li.split('\n').map(x => x.trim()).filter(Boolean).forEach(line => {
-      const parts = splitForIhomis(line);
-      parts.forEach((t, i) => out.push({ text: t, part: parts.length > 1 ? `part ${i+1}/${parts.length}` : '' }));
-    });
+  String(text || '').split('\n').map(x => x.trim()).filter(Boolean).forEach(line => {
+    const parts = splitForIhomis(line);
+    parts.forEach((t, i) => out.push({ text: t, part: parts.length > 1 ? `part ${i+1}/${parts.length}` : '', sec }));
   });
   return out;
 }
+// History notes go in before the orders: CC, HPI, PMH, PSH, ROS, PE — each labelled on its first
+// line, abbreviations spelled out. A field written on several lines stays several boxes.
+const IHOMIS_HIST_FIELDS = [['cc','CC'],['hpi','HPI'],['pmh','PMH'],['psh','PSH'],['ros','ROS'],['pe','PE']];
+function historyIhomisLines(h) {
+  const text = IHOMIS_HIST_FIELDS.map(([k, lbl]) => { const v = String(h[k] || '').trim(); return v ? `${lbl}: ${v}` : ''; })
+    .filter(Boolean).join('\n');
+  return textToIhomisLines(expandMeds(text), 'History');
+}
+function buildIhomisLines(d) {
+  // a delivered mother's postpartum order is a new order, not an admission — no history again
+  const hist = d.postpartumOnly ? [] : historyIhomisLines(d);
+  return [...hist, ...textToIhomisLines(doctorsOrderLines(d).join('\n'), hist.length ? "Doctor's Order" : '')];
+}
 
-function openIhomisModal(d) {
-  ihomisLines = buildIhomisLines(d);
+function showIhomisLines(lines, title) {
+  ihomisLines = lines;
   ihomisNext = 0; ihomisDone = new Set();
-  document.getElementById('ihomis-modal-title').textContent = 'Orders → iHOMIS' + (d.name ? ' — ' + d.name : '');
+  document.getElementById('ihomis-modal-title').textContent = title;
   renderIhomisLines(-1);
   document.getElementById('ihomis-modal').classList.add('open');
   scrollModalTop('ihomis-modal');
+}
+function openIhomisModal(d) { showIhomisLines(buildIhomisLines(d), 'Notes → iHOMIS' + (d.name ? ' — ' + d.name : '')); }
+// jump the "Copy next" pointer to the first line of a section (e.g. history already in iHOMIS)
+function ihomisStartAt(i) { ihomisNext = i; renderIhomisLines(-1); }
+
+// Rounds: the round's New Orders, abbreviations spelled out, one Course-in-the-Wards box per line
+function roundsOrdersToIhomis(id) {
+  const p = patients[id]; const orders = p?.round?.pending?.orders || '';
+  if (!orders.trim()) { showToast('⚠️ No new orders in this round'); return; }
+  showIhomisLines(textToIhomisLines(expandMeds(orders)), 'New Orders → iHOMIS — ' + (p.name || ''));
+}
+function roundsModalOrdersToIhomis() {
+  const orders = document.getElementById('r-orders').value;
+  if (!orders.trim()) { showToast('⚠️ Type the new orders first'); return; }
+  const p = patients[document.getElementById('rounds-id').value];
+  showIhomisLines(textToIhomisLines(expandMeds(orders)), 'New Orders → iHOMIS' + (p?.name ? ' — ' + p.name : ''));
 }
 function closeIhomisModal() { document.getElementById('ihomis-modal').classList.remove('open'); }
 
@@ -3167,9 +3541,10 @@ function openIhomisFromHistory() {
   const id = document.getElementById('history-id').value;
   const { p } = findPatient(id); if (!p) return;
   const v = k => document.getElementById('hist-'+k)?.value.trim() || '';
-  if (!ADMIT_ORDER_FIELDS.some(([k]) => v(k))) { showToast('⚠️ No admitting orders saved for this patient'); return; }
-  openIhomisModal({ name: p.name, ward: p.ward, room: p.room, physician: p.physician,
-    orderKind: orderKindFor(p.admitType, p.admObDelivery || p.obDelivery),
+  if (!ADMIT_ORDER_FIELDS.some(([k]) => v(k)) && !IHOMIS_HIST_FIELDS.some(([k]) => v(k))) { showToast('⚠️ No history or admitting orders saved for this patient'); return; }
+  const hist = {}; IHOMIS_HIST_FIELDS.forEach(([k]) => { hist[k] = v(k); });
+  openIhomisModal({ ...hist, name: p.name, ward: p.ward, room: p.room, physician: p.physician,
+    orderKind: orderKindFor(p.admitType, p.admObDelivery || p.obDelivery, p.obAdmitTo),
     admDx: v('admDx') || p.admDx || '',
     diet: v('admDiet'), ivf: v('admIvf'), labsOrdered: v('admLabsOrdered'), meds: v('admMeds'), plan: v('admPlan') });
 }
@@ -3179,7 +3554,9 @@ function renderIhomisLines(justIdx) {
   box.innerHTML = ihomisLines.map((l, i) => {
     const cls = i === justIdx ? ' ih-done ih-just' : ihomisDone.has(i) ? ' ih-done' : i === ihomisNext ? ' ih-next' : '';
     const num = ihomisDone.has(i) ? '✓' : i + 1;
-    return `<div class="ih-line${cls}" onclick="ihomisCopyAt(${i})" title="Click to copy this line">
+    const sec = l.sec && (i === 0 || ihomisLines[i-1].sec !== l.sec)
+      ? `<div class="ih-sec"><span>${esc(l.sec)}</span>${i > 0 && i !== ihomisNext ? `<button class="btn btn-outline btn-sm" onclick="ihomisStartAt(${i})">Start here</button>` : ''}</div>` : '';
+    return sec + `<div class="ih-line${cls}" onclick="ihomisCopyAt(${i})" title="Click to copy this line">
       <div class="ih-num">${num}</div>
       <div class="ih-text">${esc(l.text)}</div>
       <div class="ih-meta">${l.part ? esc(l.part) + '<br>' : ''}${l.text.length}/${IHOMIS_MAX}</div>
@@ -3211,8 +3588,11 @@ function ihomisRestart() { ihomisNext = 0; ihomisDone = new Set(); renderIhomisL
 async function saveRoundsNotes() {
   const id = document.getElementById('rounds-id').value;
   const p = patients[id]; if (!p) return;
+  const sx = document.getElementById('r-sx').value.trim(), signs = document.getElementById('r-signs').value.trim();
   const pending = {
-    ss: document.getElementById('r-ss').value.trim(),
+    sx, signs,
+    // the chart's Signs & Symptoms log still gets both, symptoms first
+    ss: [sx, signs].filter(Boolean).join('\n'),
     dx: document.getElementById('r-dx').value.trim(),
     labsOrdered: document.getElementById('r-labsOrdered').value.trim(),
     labsPending: [...currentLabsPending],
@@ -3851,7 +4231,7 @@ function openAdmitModal() {
   document.getElementById('edit-id').value = '';
   clearForm();
   setAdmitType('general');
-  document.getElementById('f-date').value = new Date().toISOString().split('T')[0];
+  document.getElementById('f-date').value = localDateStr(Date.now());
   document.getElementById('f-physician').value = currentDoctorName;
   document.getElementById('history-pe-section').style.display = '';
   document.getElementById('soap-section').style.display = 'none';
@@ -3875,6 +4255,7 @@ function openEditModal(id) {
   const p = patients[id]; if (!p) return;
   document.getElementById('modal-title').textContent = 'Edit — ' + (p.name||'');
   document.getElementById('edit-id').value = id;
+  lastAutoHist = {};
   ['name','age','sex','date','ward','room','physician','diet','ivf','ss','dx','labsOrdered','labs','meds','plan','remarks',
    'admDx','cc','hpi','pmh','psh','occupation','familyHx','ros','pe','height','weight',
    ...OB_FIELDS, ...NB_FIELDS].forEach(f => {
@@ -3885,6 +4266,7 @@ function openEditModal(id) {
   document.getElementById('f-mgh').checked = !!p.mgh;
   document.getElementById('f-motherId').value = p.motherId || '';
   setAdmitType(p.admitType || 'general');
+  primeHistoryAuto();
   const mLink = document.getElementById('nb-mother-link');
   const mom = p.motherId && patients[p.motherId];
   mLink.textContent = mom ? '🔗 Linked to ' + (mom.name||'') + ' — ' + (mom.room || wardMap[mom.ward]?.label || mom.ward || '') : '';
@@ -3919,6 +4301,7 @@ function clearForm() {
   document.getElementById('f-motherId').value = '';
   document.getElementById('nb-mother-link').textContent = '';
   lastAutoAdmDx = '';
+  lastAutoHist = {};
 }
 
 function toggleLabsResults() {
@@ -3989,7 +4372,7 @@ async function savePatient() {
     ADMIT_ORDER_SNAPSHOT_PAIRS.forEach(([live,snap]) => { if (data[live] !== undefined) data[snap] = data[live]; });
     // date the admission entries the same way rounds entries are dated (after the snapshot, so the
     // printed Doctor's Order stays clean); a backdated admit gets its admission day, not today's time
-    const when = data.date === new Date().toISOString().split('T')[0] ? stamp() : dayStamp(data.date);
+    const when = data.date === localDateStr(Date.now()) ? stamp() : dayStamp(data.date);
     LOG_FIELDS.forEach(k => { if (data[k]) data[k] = appendStamped('', data[k], when); });
   } else {
     const old = patients[existingId] || {};
@@ -4287,6 +4670,12 @@ function openAbstractPrompt(id) {
   }
   document.getElementById('abs-homemeds').value = p.homeMeds || '';
   document.getElementById('abs-instructions').value = p.specialInstructions || '';
+  // discharge date: what was used last time, else the actual discharge, else today (abstracts are
+  // usually printed on the day the patient goes home, before the record is archived)
+  document.getElementById('abs-disdate').value = p.absDischargeDate || p.dischargeDate || (p.dischargedAt ? localDateStr(p.dischargedAt) : localDateStr(Date.now()));
+  document.getElementById('abs-license-label').textContent = 'License No. — ' + (p.physician || 'Admitting Physician');
+  document.getElementById('abs-license').value = licenseOf(p.physician);
+  document.getElementById('abs-chief-license').value = licenseOf(HOSPITAL_CHIEF);
   document.getElementById('abstract-modal').classList.add('open');
   resetDxPicker('abs-finaldx');
 }
@@ -4300,10 +4689,16 @@ async function printAbstract() {
   const disposition = dispSelect === 'Other' ? document.getElementById('abs-disposition-other').value.trim() : dispSelect;
   const homeMeds = document.getElementById('abs-homemeds').value.trim();
   const specialInstructions = document.getElementById('abs-instructions').value.trim();
+  const absDischargeDate = document.getElementById('abs-disdate').value;
+  const lic = document.getElementById('abs-license').value.trim();
+  const chiefLic = document.getElementById('abs-chief-license').value.trim();
   closeAbstractPrompt();
 
   // Save so the next time this abstract is opened, the entered details are still there
-  await db.ref(ref).update({ finalDx, disposition, homeMeds, specialInstructions });
+  await db.ref(ref).update({ finalDx, disposition, homeMeds, specialInstructions, absDischargeDate });
+  await saveLicense(p.physician, lic);
+  await saveLicense(HOSPITAL_CHIEF, chiefLic);
+  const disTs = absDischargeDate ? new Date(absDischargeDate + 'T12:00:00').getTime() : p.dischargedAt;
 
   const now = new Date();
   const dateStr = now.toLocaleDateString('en-PH',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
@@ -4331,7 +4726,8 @@ async function printAbstract() {
         <div><span class="abs-demo-label">Ward</span>${esc(wardMap[p.ward]?.label||p.ward||'—')}</div>
         <div><span class="abs-demo-label">Bed</span>${esc(p.room||'—')}</div>
         <div><span class="abs-demo-label">Date Admitted</span>${fmtDate(p.date)}</div>
-        <div><span class="abs-demo-label">Length of Stay</span>Day ${days(p.date, p.dischargedAt)}</div>
+        <div><span class="abs-demo-label">Date Discharged</span>${absDischargeDate ? fmtDate(absDischargeDate) : '—'}</div>
+        <div><span class="abs-demo-label">Length of Stay</span>Day ${days(p.date, disTs)}</div>
       </div>
     </div>
     <div class="abs-section-title">History &amp; Physical Examination</div>
@@ -4349,11 +4745,13 @@ async function printAbstract() {
         <div class="abs-sig-line"></div>
         <div class="abs-sig-name">${esc(p.physician || '—')}</div>
         <div class="abs-sig-title">Admitting Physician</div>
+        <div class="abs-sig-lic">License No. ${lic ? esc(lic) : '_______________'}</div>
       </div>
       <div class="abs-sig-block">
         <div class="abs-sig-line"></div>
         <div class="abs-sig-name">${esc(HOSPITAL_CHIEF)}</div>
         <div class="abs-sig-title">Hospital Chief</div>
+        <div class="abs-sig-lic">License No. ${chiefLic ? esc(chiefLic) : '_______________'}</div>
       </div>
     </div>
     <div class="abs-seal-note">Not valid without official seal.</div>`;
@@ -4372,11 +4770,12 @@ async function printAbstract() {
     .abs-date{font-size:7.5pt;text-align:right;color:#444;white-space:nowrap}
     .abs-demo{background:#f7f7f5;border:.75pt solid #ddd;border-radius:4pt;padding:6pt 12pt;margin-bottom:9pt}
     .abs-demo-name{font-size:11pt;font-weight:bold;margin-bottom:3pt}
-    .abs-demo-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:4pt 8pt;font-size:8.2pt}
+    .abs-demo-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:4pt 8pt;font-size:8.2pt}
     .abs-demo-label{display:block;font-size:6.8pt;font-weight:bold;text-transform:uppercase;letter-spacing:.3pt;color:#777}
     .abs-section-title{font-size:9.8pt;font-weight:bold;text-transform:uppercase;letter-spacing:.4pt;color:#1a1a1a;border-bottom:1pt solid #1a1a1a;margin:9pt 0 5pt;padding-bottom:3pt}
     .abs-section-box{padding-left:2pt}
     .abs-section-box.abs-cols{column-count:2;column-gap:16pt}
+    .abs-sig-lic{font-size:7.8pt;color:#333;margin-top:2pt}
     .abs-field{margin-bottom:5pt;break-inside:avoid-column;page-break-inside:avoid}
     .abs-label{font-size:7.6pt;font-weight:bold;text-transform:uppercase;letter-spacing:.3pt;color:#555;margin-bottom:0}
     .abs-value{font-size:8.6pt;line-height:1.3;white-space:pre-line}
@@ -4448,7 +4847,7 @@ function printMedCert() {
         <div class="abs-sig-line"></div>
         <div class="abs-sig-name">${esc(p.physician || '—')}</div>
         <div class="abs-sig-title">Attending Physician</div>
-        <div class="mc-cred-line">License No.: _______________</div>
+        <div class="mc-cred-line">License No.: ${licenseOf(p.physician) ? esc(licenseOf(p.physician)) : '_______________'}</div>
         <div class="mc-cred-line">PTR No.: _______________</div>
       </div>
     </div>
