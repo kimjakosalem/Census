@@ -1437,7 +1437,7 @@ if ('serviceWorker' in navigator) {
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeRoundsModal()">Cancel</button>
       <button class="btn btn-outline" onclick="openHistoryModal(document.getElementById('rounds-id').value)">📜 History</button>
-      <button class="btn btn-outline" onclick="roundsModalOrdersToIhomis()" title="Copy the New Orders to iHOMIS Course in the Wards, one line at a time">📋 Orders → iHOMIS</button>
+      <button class="btn btn-outline" onclick="roundsModalOrdersToIhomis()" title="Copy the New Orders and Plan to iHOMIS Course in the Wards, one line at a time">📋 Orders → iHOMIS</button>
       <button class="btn btn-primary" onclick="saveRoundsNotes()">Save Notes</button>
     </div>
   </div>
@@ -1873,19 +1873,21 @@ function toggleLabPending(name) {
 /* Rounds: labs ticked/added in the picker this round go into New Orders as ONE line,
    "Diagnostics/Imaging: CBC, Urinalysis", kept in step as labs are added or un-ticked (labs that
    were already pending before this round are not re-ordered). The line is found again on reopen. */
-const ROUNDS_LAB_PREFIX = 'Diagnostics/Imaging: ';
 let roundsNewLabs = [], roundsLabLine = '';
+// on reopen, the lab line is the orders line made up only of labs that are still pending
 function initRoundsLabOrders() {
-  const line = document.getElementById('r-orders').value.split('\n').find(l => l.startsWith(ROUNDS_LAB_PREFIX)) || '';
+  const items = l => l.split(',').map(x => x.trim()).filter(Boolean);
+  const line = document.getElementById('r-orders').value.split('\n')
+    .find(l => items(l).length && items(l).every(n => currentLabsPending.includes(n))) || '';
   roundsLabLine = line;
-  roundsNewLabs = line ? line.slice(ROUNDS_LAB_PREFIX.length).split(',').map(x => x.trim()).filter(Boolean) : [];
+  roundsNewLabs = line ? items(line) : [];
 }
 function roundsLabOrdered(name, on) {
   if (labsPickerTarget !== 'r') return;
   if (on) { if (!roundsNewLabs.includes(name)) roundsNewLabs.push(name); }
   else { if (!roundsNewLabs.includes(name)) return; roundsNewLabs = roundsNewLabs.filter(n => n !== name); }
   const el = document.getElementById('r-orders');
-  const newLine = roundsNewLabs.length ? ROUNDS_LAB_PREFIX + roundsNewLabs.join(', ') : '';
+  const newLine = roundsNewLabs.join(', ');
   const lines = el.value.split('\n');
   const at = roundsLabLine ? lines.indexOf(roundsLabLine) : -1;
   if (at >= 0) { if (newLine) lines[at] = newLine; else lines.splice(at, 1); }
@@ -1904,6 +1906,21 @@ async function addCustomLabFromSearch() {
   // shared-list save below succeeds — otherwise a failed/slow write left the click looking
   // like it did nothing, and a retry would wrongly skip the save (name already in the local
   // list from the first attempt) while still never having reached the database.
+  const res = name.match(/^([^:]+?)\s*:\s*(\S.*)$/);
+  if (res) {
+    // a result typed into the search box — file it under results, and the lab is no longer pending
+    const lab = currentLabsPending.find(n => n.toLowerCase() === res[1].toLowerCase()) || res[1];
+    const resultsField = labsField('labs');
+    const line = lab + ': ' + res[2];
+    resultsField.value = resultsField.value.trim() ? resultsField.value.trim() + '\n' + line : line;
+    currentLabsPending = currentLabsPending.filter(n => n !== lab);
+    if (labsPickerTarget === 'f' && document.getElementById('f-labs').style.display === 'none') toggleLabsResults();
+    if (el) el.value = '';
+    renderLabsPicker(); renderLabsPendingList();
+    showToast("✓ Result added to Lab Results — don't forget to Save");
+    return;
+  }
+  // a new lab test typed and added is a lab request — it is ordered like a clicked chip
   if (!currentLabsPending.includes(name)) { currentLabsPending.push(name); sortLabsPending(); roundsLabOrdered(name, true); }
   if (el) el.value = '';
   renderLabsPicker();
@@ -1959,7 +1976,6 @@ function confirmLabResult(name) {
 }
 function removeLabPending(name) {
   currentLabsPending = currentLabsPending.filter(n => n !== name);
-  roundsLabOrdered(name, false);
   renderLabsPicker();
   renderLabsPendingList();
 }
@@ -2472,7 +2488,7 @@ function renderRounds() {
       const pendRows = [['ss','S&S'],['dx','Dx'],['labsOrdered','Labs Ord'],['labs','Labs'],['orders','Orders'],['plan','Plan'],['remarks','Note']]
         .map(([k,lbl]) => pend[k] ? `<div class="card-field${k==='dx'?' dx-current':''}"><span class="field-label">${lbl}</span><span class="field-value">${esc(expandIfMeds(k,pend[k]))}</span></div>` : '').join('');
       const pendBlock = (st === 'pending' && pendRows)
-        ? `<div class="pending-block"><div class="pending-block-title" style="display:flex;align-items:center;justify-content:space-between">🆕 Pending — not yet charted<span style="display:inline-flex;gap:6px"><button class="btn btn-outline btn-sm" style="font-size:10px;padding:2px 8px" onclick="copySoap('${p.id}')">📋 Copy SOAP</button>${pend.orders ? `<button class="btn btn-outline btn-sm" style="font-size:10px;padding:2px 8px" onclick="roundsOrdersToIhomis('${p.id}')" title="Copy the new orders to iHOMIS Course in the Wards, one line at a time">📋 Orders</button>` : ''}</span></div>${pendRows}</div>` : '';
+        ? `<div class="pending-block"><div class="pending-block-title" style="display:flex;align-items:center;justify-content:space-between">🆕 Pending — not yet charted<span style="display:inline-flex;gap:6px"><button class="btn btn-outline btn-sm" style="font-size:10px;padding:2px 8px" onclick="copySoap('${p.id}')">📋 Copy SOAP</button><button class="btn btn-outline btn-sm" style="font-size:10px;padding:2px 8px" onclick="roundsOrdersToIhomis('${p.id}')" title="Copy the orders and plan to iHOMIS Course in the Wards, one line at a time">📋 Orders</button></span></div>${pendRows}</div>` : '';
       // full chart shown read-only, like bringing the chart to the bedside
       const chart = [['ss','S&S'],['dx','Dx'],['labsOrdered','Labs Ord'],['labs','Labs'],['meds','Meds/Ord'],['plan','Plan'],['remarks','Note']]
         .map(([k,lbl]) => cardFieldHTML(p, k, lbl, k==='dx'?' dx-current':'') + (k === 'dx' ? dietIvfWtRowsHTML(p) : '') + (k === 'meds' ? abxRowHTML(p) : '')).join('');
@@ -3072,7 +3088,7 @@ function doctorsOrderLines(d) {
     d.admDx ? `Admitting Diagnosis: ${d.admDx}` : '',
     'Diet: ' + pre.diet, 'IVF: ' + pre.ivf, ...pre.monitoring,
     'Postpartum Orders:'] : [
-    set?.admitLine || `Admit to ${bedOrWard} under the service of ${physicianWithTitle}.`,
+    set?.admitLine || (d.ward === 'OBS' ? `For observation under the service of ${physicianWithTitle}.` : `Admit to ${bedOrWard} under the service of ${physicianWithTitle}.`),
     'Secure consent to care and management.',
     d.admDx ? `Admitting Diagnosis: ${d.admDx}` : ''];
   const orderLines = [
@@ -3156,6 +3172,7 @@ function admitFormOrderData() {
     meds: document.getElementById('f-meds').value.trim(),
     plan: document.getElementById('f-plan').value.trim(),
     remarks: document.getElementById('f-remarks').value.trim(),
+    dx: document.getElementById('f-dx').value.trim(),
   };
   HNP_PRINT_FIELDS.forEach(([k]) => { const el = document.getElementById('f-'+k); if (el) d[k] = el.value.trim(); });
   d.admitType = currentAdmitType;
@@ -3493,15 +3510,29 @@ function textToIhomisLines(text, sec = '') {
 // History notes go in before the orders: CC, HPI, PMH, PSH, ROS, PE — each labelled on its first
 // line, abbreviations spelled out. A field written on several lines stays several boxes.
 const IHOMIS_HIST_FIELDS = [['cc','CC'],['hpi','HPI'],['pmh','PMH'],['psh','PSH'],['ros','ROS'],['pe','PE']];
+// CC, HPI, PMH, PSH and ROS go in whole — one iHOMIS box each (only split if over 255); a field typed
+// on several lines is joined into one ("; " between lines that don't already end in punctuation).
+// PE stays one box per line, as written.
+function joinFieldLines(v) {
+  return String(v || '').split('\n').map(x => x.trim()).filter(Boolean)
+    .reduce((acc, l) => !acc ? l : acc + (/[.;:,]$/.test(acc) ? ' ' : '; ') + l, '');
+}
 function historyIhomisLines(h) {
-  const text = IHOMIS_HIST_FIELDS.map(([k, lbl]) => { const v = String(h[k] || '').trim(); return v ? `${lbl}: ${v}` : ''; })
-    .filter(Boolean).join('\n');
-  return textToIhomisLines(expandMeds(text), 'History');
+  const out = [];
+  IHOMIS_HIST_FIELDS.forEach(([k, lbl]) => {
+    const v = String(h[k] || '').trim(); if (!v) return;
+    const text = expandMeds(`${lbl}: ${k === 'pe' ? v : joinFieldLines(v)}`);
+    out.push(...textToIhomisLines(k === 'pe' ? text : text.replace(/\n/g, ' '), 'History'));
+  });
+  return out;
 }
 function buildIhomisLines(d) {
+  const dx = joinFieldLines(d.admDx || d.dx || '');
   // a delivered mother's postpartum order is a new order, not an admission — no history again
-  const hist = d.postpartumOnly ? [] : historyIhomisLines(d);
-  return [...hist, ...textToIhomisLines(doctorsOrderLines(d).join('\n'), hist.length ? "Doctor's Order" : '')];
+  const hist = [...(d.postpartumOnly ? [] : historyIhomisLines(d)),
+                ...(dx ? textToIhomisLines('Admitting Diagnosis: ' + dx, d.postpartumOnly ? 'Diagnosis' : 'History') : [])];
+  // the Admitting Diagnosis is copied once, with the history — not again inside the orders
+  return [...hist, ...textToIhomisLines(doctorsOrderLines({ ...d, admDx: '' }).join('\n'), hist.length ? "Doctor's Order" : '')];
 }
 
 function showIhomisLines(lines, title) {
@@ -3517,16 +3548,19 @@ function openIhomisModal(d) { showIhomisLines(buildIhomisLines(d), 'Notes → iH
 function ihomisStartAt(i) { ihomisNext = i; renderIhomisLines(-1); }
 
 // Rounds: the round's New Orders, abbreviations spelled out, one Course-in-the-Wards box per line
+// same as the SOAP "P:" — new orders, then the plan; nothing new = "Continue present management"
+function roundsPlanText(orders, plan) {
+  return [orders, plan].map(x => String(x || '').trim()).filter(Boolean).join('\n') || 'Continue present management';
+}
 function roundsOrdersToIhomis(id) {
-  const p = patients[id]; const orders = p?.round?.pending?.orders || '';
-  if (!orders.trim()) { showToast('⚠️ No new orders in this round'); return; }
-  showIhomisLines(textToIhomisLines(expandMeds(orders)), 'New Orders → iHOMIS — ' + (p.name || ''));
+  const p = patients[id]; if (!p) return;
+  const pend = p.round?.pending || {};
+  showIhomisLines(textToIhomisLines(expandMeds(roundsPlanText(pend.orders, pend.plan))), 'Orders → iHOMIS — ' + (p.name || ''));
 }
 function roundsModalOrdersToIhomis() {
-  const orders = document.getElementById('r-orders').value;
-  if (!orders.trim()) { showToast('⚠️ Type the new orders first'); return; }
   const p = patients[document.getElementById('rounds-id').value];
-  showIhomisLines(textToIhomisLines(expandMeds(orders)), 'New Orders → iHOMIS' + (p?.name ? ' — ' + p.name : ''));
+  const text = roundsPlanText(document.getElementById('r-orders').value, document.getElementById('r-plan').value);
+  showIhomisLines(textToIhomisLines(expandMeds(text)), 'Orders → iHOMIS' + (p?.name ? ' — ' + p.name : ''));
 }
 function closeIhomisModal() { document.getElementById('ihomis-modal').classList.remove('open'); }
 
@@ -3545,7 +3579,7 @@ function openIhomisFromHistory() {
   const hist = {}; IHOMIS_HIST_FIELDS.forEach(([k]) => { hist[k] = v(k); });
   openIhomisModal({ ...hist, name: p.name, ward: p.ward, room: p.room, physician: p.physician,
     orderKind: orderKindFor(p.admitType, p.admObDelivery || p.obDelivery, p.obAdmitTo),
-    admDx: v('admDx') || p.admDx || '',
+    admDx: v('admDx') || p.admDx || '', dx: p.dx || '',
     diet: v('admDiet'), ivf: v('admIvf'), labsOrdered: v('admLabsOrdered'), meds: v('admMeds'), plan: v('admPlan') });
 }
 
