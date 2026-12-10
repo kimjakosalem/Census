@@ -236,6 +236,26 @@ if ('serviceWorker' in navigator) {
   .ih-sec{display:flex;align-items:center;justify-content:space-between;margin:14px 2px 7px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--text3)}
   .ih-sec:first-child{margin-top:0}
   .ih-sec button{font-size:10px;padding:2px 8px;text-transform:none;letter-spacing:0}
+  /* Rx window */
+  .rx-hint{font-size:12px;color:var(--text3);line-height:1.5;margin:4px 0 12px}
+  .rx-row{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px;padding:8px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:8px}
+  .rx-row > input[type=checkbox]{margin-top:9px;width:16px;height:16px;flex-shrink:0}
+  .rx-row.rx-off{opacity:.55}
+  .rx-row.rx-warn{border-color:#d9a43a}
+  .rx-main{flex:1;display:flex;flex-direction:column;gap:5px;min-width:0}
+  .rx-main input{width:100%}
+  .rx-label{font-weight:600}
+  .rx-note{font-size:11px;color:var(--text3);line-height:1.4}
+  .rx-qty-wrap{display:flex;align-items:center;gap:3px;flex-shrink:0}
+  .rx-qty-wrap span{font-weight:700;color:var(--text3)}
+  .rx-qty{width:58px;text-align:center}
+  .rx-empty{font-size:12.5px;color:var(--text3);font-style:italic;padding:10px 2px}
+  .rx-add-row{display:flex;gap:8px;margin-top:10px}
+  .rx-add-row input{flex:1}
+  .drugdb-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--border);font-size:13px}
+  .drugdb-form{font-size:11px;color:var(--text3)}
+  .drugdb-sub{font-size:11px;color:var(--text3)}
+  .drugdb-s2{font-size:10px;font-weight:700;color:#d9a43a;border:1px solid #d9a43a;border-radius:4px;padding:0 4px}
 
   .empty-state{text-align:center;padding:60px 24px;color:var(--text3)}
   .empty-icon{font-size:40px;margin-bottom:12px;opacity:.4}
@@ -968,8 +988,98 @@ if ('serviceWorker' in navigator) {
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
       <button class="btn btn-outline" id="ihomis-admission-btn" onclick="openIhomisFromAdmit()" title="Copy the History (CC, HPI, PMH, PSH, ROS, PE) and the Doctor's Order to iHOMIS one line at a time">📋 Notes → iHOMIS</button>
+      <button class="btn btn-outline" onclick="openRxFromAdmit()" title="Print prescriptions (A6) for the ordered medicines and IV fluids">🖨️ Rx</button>
       <button class="btn btn-outline" id="print-admission-btn" onclick="printAdmissionPacket()" title="Print History & PE + Doctor's Order">🖨️ Print</button>
       <button class="btn btn-primary" onclick="savePatient()">Save Patient</button>
+    </div>
+  </div>
+</div>
+
+<!-- Rx (prescription) — review the items read from the orders, then print A6 slips -->
+<div class="modal-overlay" id="rx-modal" style="z-index:1002">
+  <div class="modal" style="max-width:780px">
+    <div class="modal-header">
+      <div class="modal-title" id="rx-title">🖨️ Rx</div>
+      <button class="modal-close" onclick="closeRxModal()">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <div class="form-group">
+          <label>Prescribing Physician</label>
+          <input type="text" id="rx-physician" list="physician-datalist" onchange="rxPhysicianChanged()" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label>Date</label>
+          <input type="date" id="rx-date">
+        </div>
+        <div class="form-group">
+          <label>License No.</label>
+          <input type="text" id="rx-license" placeholder="PRC License No." autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label>PTR No.</label>
+          <input type="text" id="rx-ptr" placeholder="PTR No." autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label>Days to cover</label>
+          <input type="number" id="rx-days" min="1" value="3" oninput="rxRecalc()" title="Used when an order gives a frequency but no duration (e.g. q8h with no 'x 7 days')">
+        </div>
+        <div class="form-group" style="display:flex;align-items:flex-end">
+          <label class="nb-check" style="margin-bottom:8px"><input type="checkbox" id="rx-brand"> Print brand names in ( )</label>
+        </div>
+      </div>
+      <div class="rx-hint">
+        <span id="rx-source"></span> — check each item and quantity, untick what the patient doesn't need to buy.
+        Quantities count the ordered doses for the stated duration, or for <b>Days to cover</b> when none is given; IV fluids count one day at the ordered rate.
+        License and PTR numbers are remembered per doctor.
+      </div>
+      <div id="rx-items"></div>
+      <div class="rx-add-row">
+        <input type="text" id="rx-add" list="rx-drug-list" placeholder="＋ Add a medicine or supply — search, or type an order like “Ceftriaxone 2 g IV OD”" onkeydown="if(event.key==='Enter'){event.preventDefault();rxAddFromSearch();}">
+        <button class="btn btn-outline" onclick="rxAddFromSearch()">Add</button>
+        <button class="btn btn-outline" onclick="openDrugDbModal()" title="See, add or remove medicines in the drug list">📚 Drug list</button>
+      </div>
+      <datalist id="rx-drug-list"></datalist>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeRxModal()">Close</button>
+      <button class="btn btn-primary" id="rx-print-btn" onclick="printRx()">🖨️ Print Rx</button>
+    </div>
+  </div>
+</div>
+
+<!-- Drug list: built-in medicines + staff additions (Firebase drugDb/) -->
+<div class="modal-overlay" id="drugdb-modal" style="z-index:1003">
+  <div class="modal" style="max-width:680px">
+    <div class="modal-header">
+      <div class="modal-title">📚 Drug list</div>
+      <button class="modal-close" onclick="closeDrugDbModal()">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="rx-hint">Medicines and supplies the Rx reads orders against. Search by generic, brand or category. Additions are shared with all staff; built-in entries can't be removed.</div>
+      <div class="form-grid">
+        <div class="form-group"><label>Generic name</label><input type="text" id="dd-generic" placeholder="e.g. Cefoxitin"></div>
+        <div class="form-group"><label>Brand (optional)</label><input type="text" id="dd-brand" placeholder="e.g. Mefoxin"></div>
+        <div class="form-group"><label>Form</label><select id="dd-form">
+          <option>Tablet</option><option>Capsule</option><option>Syrup</option><option>Suspension</option><option>Drops</option><option>Sachet</option>
+          <option>Vial</option><option>Ampule</option><option>IV bottle</option><option>Prefilled syringe</option><option>IV fluid</option>
+          <option>Nebule</option><option>MDI</option><option>Eye ointment</option><option>Eye drops</option><option>Ointment</option><option>Cream</option>
+          <option>piece</option><option>pair</option><option>roll</option><option>bottle</option><option>box</option></select></div>
+        <div class="form-group"><label>Strength</label><input type="text" id="dd-strength" placeholder="e.g. 1 g, 250 mg/5 mL"></div>
+        <div class="form-group"><label>Category (optional)</label><input type="text" id="dd-category" placeholder="e.g. Antibiotic"></div>
+        <div class="form-group" style="display:flex;align-items:flex-end;gap:10px">
+          <label class="nb-check" style="margin-bottom:8px"><input type="checkbox" id="dd-s2"> S2 (yellow Rx)</label>
+          <button class="btn btn-primary" style="margin-bottom:4px" onclick="addCustomDrug()">＋ Add</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin:6px 0 10px">
+        <input type="text" id="drugdb-search" placeholder="Search the drug list..." oninput="renderDrugDb()" style="flex:1">
+        <span id="drugdb-count" style="font-size:11px;color:var(--text3);white-space:nowrap"></span>
+      </div>
+      <div id="drugdb-list"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeDrugDbModal()">Close</button>
     </div>
   </div>
 </div>
@@ -1008,6 +1118,7 @@ if ('serviceWorker' in navigator) {
       <button class="btn btn-outline" onclick="closeHistoryModal()">Close</button>
       <button class="btn btn-outline" onclick="copyAllHistory()">📋 Copy All</button>
       <button class="btn btn-outline" onclick="openIhomisFromHistory()" title="Copy the History (CC, HPI, PMH, PSH, ROS, PE) and the admitting Doctor's Order to iHOMIS one line at a time">📋 Notes → iHOMIS</button>
+      <button class="btn btn-outline" onclick="openRxFromHistory()" title="Print prescriptions (A6) for the admitting orders">🖨️ Rx</button>
       <button class="btn btn-outline" onclick="printHistoryFromModal()" title="Print History &amp; PE">🖨️ Print</button>
       <button class="btn btn-primary" onclick="saveHistoryModal()">Save Changes</button>
     </div>
@@ -1438,6 +1549,7 @@ if ('serviceWorker' in navigator) {
       <button class="btn btn-outline" onclick="closeRoundsModal()">Cancel</button>
       <button class="btn btn-outline" onclick="openHistoryModal(document.getElementById('rounds-id').value)">📜 History</button>
       <button class="btn btn-outline" onclick="roundsModalOrdersToIhomis()" title="Copy the New Orders and Plan to iHOMIS Course in the Wards, one line at a time">📋 Orders → iHOMIS</button>
+      <button class="btn btn-outline" onclick="openRxFromRounds()" title="Print prescriptions (A6) for this round's new orders">🖨️ Rx</button>
       <button class="btn btn-primary" onclick="saveRoundsNotes()">Save Notes</button>
     </div>
   </div>
@@ -2199,6 +2311,7 @@ function startCensus() {
     setConn(snap.val(), snap.val() ? 'Live — synced' : 'Reconnecting...');
   });
   db.ref('doctorLicenses').on('value', snap => { doctorLicenses = snap.val() || {}; }, () => {});
+  db.ref('drugDb').on('value', snap => { customDrugs = snap.val() || {}; drugIndexCache = null; }, () => {});
   db.ref('medAbbrev').on('value', snap => {
     customMedAbbrev = snap.val() || {};
     if (document.getElementById('medabbrev-modal').classList.contains('open')) renderMedAbbrevList();
@@ -3119,7 +3232,7 @@ function buildDoctorsOrderPageHTML(d) {
 // Printed via a hidden same-page iframe rather than window.open(): a separate print window/tab
 // can grab focus and sit there (or get popup-blocked) without the user noticing, leaving the
 // Admit modal looking "stuck" — printing in-page avoids that entirely.
-function openPrintWindow(bodyHtml, title) {
+function openPrintWindow(bodyHtml, title, style = PRINT_STYLE) {
   const iframe = document.createElement('iframe');
   iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
   document.body.appendChild(iframe);
@@ -3127,7 +3240,7 @@ function openPrintWindow(bodyHtml, title) {
   const doc = iframe.contentWindow.document;
   doc.open();
   doc.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title>
-  <style>${PRINT_STYLE}</style></head><body>${bodyHtml}</body></html>`);
+  <style>${style}</style></head><body>${bodyHtml}</body></html>`);
   doc.close();
   iframe.contentWindow.onafterprint = cleanup;
   setTimeout(() => {
@@ -3473,6 +3586,701 @@ function fillStandardOrders() {
   updateMedsPreview('f-meds', 'f-meds-preview');
   updateMedsPreview('f-plan', 'f-plan-preview');
   showToast(`⚡ Standard ${set.label} orders filled in — edit anything that differs`);
+}
+
+/* ===== Rx (PRESCRIPTION) PRINTING — A6 slips =====
+   The drug list = the dashboard EMR medicine list (outpatient) + inpatient injectables, IV fluids and
+   ward supplies, plus whatever staff add (Firebase drugDb/). Each row: [generic, brand, form, strength,
+   category, extras]. The Rx window reads the typed orders, matches each line to the list, works out a
+   quantity, and prints generic names (Generics Act) on A6 slips — 5 items per slip. */
+const DRUG_DB_BASE = [
+  // ---- from the dashboard EMR medicine list (outpatient) ----
+  ['Paracetamol', 'Biogesic', 'Tablet', '500 mg', 'Analgesic/Antipyretic'],
+  ['Paracetamol', 'Tempra', 'Syrup', '250 mg/5 mL', 'Analgesic/Antipyretic'],
+  ['Mefenamic acid', 'Dolfenal', 'Capsule', '500 mg', 'NSAID'],
+  ['Ibuprofen', 'Advil', 'Tablet', '400 mg', 'NSAID'],
+  ['Naproxen', 'Flanax', 'Tablet', '550 mg', 'NSAID'],
+  ['Celecoxib', 'Celebrex', 'Capsule', '200 mg', 'NSAID'],
+  ['Diclofenac', 'Voltaren', 'Tablet', '50 mg', 'NSAID'],
+  ['Tramadol', 'Doltram', 'Capsule', '50 mg', 'Analgesic'],
+  ['Amoxicillin', 'Amoxil', 'Capsule', '500 mg', 'Antibiotic'],
+  ['Amoxicillin', 'Amoxil', 'Syrup', '250 mg/5 mL', 'Antibiotic'],
+  ['Co-amoxiclav', 'Augmentin', 'Tablet', '625 mg', 'Antibiotic'],
+  ['Co-amoxiclav', 'Augmentin', 'Tablet', '1 g', 'Antibiotic'],
+  ['Cefuroxime', 'Zinnat', 'Tablet', '500 mg', 'Antibiotic'],
+  ['Cefalexin', 'Keflex', 'Capsule', '500 mg', 'Antibiotic'],
+  ['Cefixime', 'Tergecef', 'Capsule', '200 mg', 'Antibiotic'],
+  ['Azithromycin', 'Zithromax', 'Tablet', '500 mg', 'Antibiotic'],
+  ['Clarithromycin', 'Klaricid', 'Tablet', '500 mg', 'Antibiotic'],
+  ['Ciprofloxacin', 'Ciprobay', 'Tablet', '500 mg', 'Antibiotic'],
+  ['Levofloxacin', 'Levox', 'Tablet', '500 mg', 'Antibiotic'],
+  ['Cotrimoxazole', 'Bactrim', 'Tablet', '800/160 mg', 'Antibiotic'],
+  ['Metronidazole', 'Flagyl', 'Tablet', '500 mg', 'Antibiotic'],
+  ['Doxycycline', 'Vibramycin', 'Capsule', '100 mg', 'Antibiotic'],
+  ['Losartan', 'Cozaar', 'Tablet', '50 mg', 'Antihypertensive (ARB)'],
+  ['Losartan', 'Cozaar', 'Tablet', '100 mg', 'Antihypertensive (ARB)'],
+  ['Telmisartan', 'Micardis', 'Tablet', '40 mg', 'Antihypertensive (ARB)'],
+  ['Amlodipine', 'Norvasc', 'Tablet', '5 mg', 'Antihypertensive (CCB)'],
+  ['Amlodipine', 'Norvasc', 'Tablet', '10 mg', 'Antihypertensive (CCB)'],
+  ['Metoprolol', 'Neobloc', 'Tablet', '50 mg', 'Beta-blocker'],
+  ['Carvedilol', 'Dilatrend', 'Tablet', '6.25 mg', 'Beta-blocker'],
+  ['Enalapril', 'Renitec', 'Tablet', '10 mg', 'Antihypertensive (ACEi)'],
+  ['Hydrochlorothiazide', 'Hydrazide', 'Tablet', '25 mg', 'Diuretic'],
+  ['Furosemide', 'Lasix', 'Tablet', '40 mg', 'Diuretic'],
+  ['Atorvastatin', 'Lipitor', 'Tablet', '20 mg', 'Statin'],
+  ['Atorvastatin', 'Lipitor', 'Tablet', '40 mg', 'Statin'],
+  ['Rosuvastatin', 'Crestor', 'Tablet', '10 mg', 'Statin'],
+  ['Simvastatin', 'Zocor', 'Tablet', '20 mg', 'Statin'],
+  ['Metformin', 'Glucophage', 'Tablet', '500 mg', 'Antidiabetic'],
+  ['Metformin', 'Glucophage', 'Tablet', '850 mg', 'Antidiabetic'],
+  ['Gliclazide', 'Diamicron', 'Tablet', '60 mg', 'Antidiabetic'],
+  ['Glimepiride', 'Amaryl', 'Tablet', '2 mg', 'Antidiabetic'],
+  ['Sitagliptin', 'Januvia', 'Tablet', '50 mg', 'Antidiabetic'],
+  ['Empagliflozin', 'Jardiance', 'Tablet', '10 mg', 'Antidiabetic'],
+  ['Salbutamol', 'Ventolin', 'Nebule', '2.5 mg/2.5 mL', 'Bronchodilator'],
+  ['Salbutamol', 'Ventolin', 'MDI', '100 mcg/dose', 'Bronchodilator'],
+  ['Salbutamol + Ipratropium', 'Combivent', 'Nebule', '2.5 mL', 'Bronchodilator'],
+  ['Budesonide', 'Pulmicort', 'Nebule', '0.5 mg/2 mL', 'Corticosteroid'],
+  ['Montelukast', 'Singulair', 'Tablet', '10 mg', 'Antiasthmatic'],
+  ['Carbocisteine', 'Solmux', 'Capsule', '500 mg', 'Mucolytic'],
+  ['Ambroxol', 'Mucosolvan', 'Tablet', '30 mg', 'Mucolytic'],
+  ['Omeprazole', 'Losec', 'Capsule', '20 mg', 'PPI'],
+  ['Esomeprazole', 'Nexium', 'Tablet', '40 mg', 'PPI'],
+  ['Pantoprazole', 'Pantoloc', 'Tablet', '40 mg', 'PPI'],
+  ['Ranitidine', 'Zantac', 'Tablet', '150 mg', 'H2 blocker'],
+  ['Domperidone', 'Motilium', 'Tablet', '10 mg', 'Antiemetic/Prokinetic'],
+  ['Metoclopramide', 'Plasil', 'Tablet', '10 mg', 'Antiemetic'],
+  ['Hyoscine-N-butylbromide', 'Buscopan', 'Tablet', '10 mg', 'Antispasmodic'],
+  ['Loperamide', 'Imodium', 'Capsule', '2 mg', 'Antidiarrheal'],
+  ['Lactulose', 'Duphalac', 'Syrup', '10 g/15 mL', 'Laxative'],
+  ['Cetirizine', 'Virlix', 'Tablet', '10 mg', 'Antihistamine'],
+  ['Loratadine', 'Claritin', 'Tablet', '10 mg', 'Antihistamine'],
+  ['Fexofenadine', 'Telfast', 'Tablet', '180 mg', 'Antihistamine'],
+  ['Diphenhydramine', 'Benadryl', 'Capsule', '25 mg', 'Antihistamine'],
+  ['Prednisone', 'Pred', 'Tablet', '20 mg', 'Corticosteroid'],
+  ['Methylprednisolone', 'Medrol', 'Tablet', '16 mg', 'Corticosteroid'],
+  ['Betahistine', 'Serc', 'Tablet', '16 mg', 'Antivertigo'],
+  ['Citicoline', 'Zynapse', 'Tablet', '500 mg', 'Neurologic'],
+  ['Gabapentin', 'Neurontin', 'Capsule', '300 mg', 'Neuropathic pain'],
+  ['Pregabalin', 'Lyrica', 'Capsule', '75 mg', 'Neuropathic pain'],
+  ['Allopurinol', 'Zyloric', 'Tablet', '100 mg', 'Antigout'],
+  ['Colchicine', 'Colcrys', 'Tablet', '500 mcg', 'Antigout'],
+  ['Aspirin', 'Aspilets', 'Tablet', '80 mg', 'Antiplatelet'],
+  ['Clopidogrel', 'Plavix', 'Tablet', '75 mg', 'Antiplatelet'],
+  ['Ascorbic acid', 'Cecon', 'Tablet', '500 mg', 'Vitamin'],
+  ['Ferrous sulfate + Folic acid', 'Iberet-Folic', 'Tablet', '525 mg', 'Vitamin/Mineral'],
+  ['Cholecalciferol', 'Euro-D', 'Capsule', '1000 IU', 'Vitamin'],
+  ['Multivitamins + Minerals', 'Enervon', 'Tablet', '', 'Vitamin'],
+  ['Fluconazole', 'Diflucan', 'Capsule', '150 mg', 'Antifungal'],
+  ['Acyclovir', 'Zovirax', 'Tablet', '400 mg', 'Antiviral'],
+  // ---- inpatient: antibiotics ----
+  ['Ceftriaxone', 'Rocephin', 'Vial', '1 g', 'Antibiotic'],
+  ['Cefuroxime', 'Zinacef', 'Vial', '750 mg', 'Antibiotic'],
+  ['Cefuroxime', 'Zinacef', 'Vial', '1.5 g', 'Antibiotic'],
+  ['Cefazolin', '', 'Vial', '1 g', 'Antibiotic'],
+  ['Ceftazidime', 'Fortum', 'Vial', '1 g', 'Antibiotic'],
+  ['Ampicillin', '', 'Vial', '500 mg', 'Antibiotic'],
+  ['Ampicillin', '', 'Vial', '1 g', 'Antibiotic'],
+  ['Ampicillin-Sulbactam', 'Unasyn', 'Vial', '1.5 g', 'Antibiotic'],
+  ['Co-amoxiclav', 'Augmentin', 'Vial', '1.2 g', 'Antibiotic'],
+  ['Piperacillin-Tazobactam', 'Tazocin', 'Vial', '4.5 g', 'Antibiotic'],
+  ['Meropenem', 'Meronem', 'Vial', '1 g', 'Antibiotic'],
+  ['Gentamicin', '', 'Ampule', '80 mg/2 mL', 'Antibiotic'],
+  ['Amikacin', '', 'Vial', '500 mg/2 mL', 'Antibiotic'],
+  ['Metronidazole', 'Flagyl', 'IV bottle', '500 mg/100 mL', 'Antibiotic'],
+  ['Clindamycin', 'Dalacin C', 'Ampule', '300 mg/2 mL', 'Antibiotic'],
+  ['Clindamycin', 'Dalacin C', 'Capsule', '300 mg', 'Antibiotic'],
+  ['Azithromycin', 'Zithromax', 'Vial', '500 mg', 'Antibiotic'],
+  ['Levofloxacin', '', 'IV bottle', '500 mg/100 mL', 'Antibiotic'],
+  ['Levofloxacin', '', 'IV bottle', '750 mg/150 mL', 'Antibiotic'],
+  ['Ciprofloxacin', '', 'IV bottle', '200 mg/100 mL', 'Antibiotic'],
+  ['Vancomycin', '', 'Vial', '500 mg', 'Antibiotic'],
+  ['Vancomycin', '', 'Vial', '1 g', 'Antibiotic'],
+  // ---- inpatient: GI ----
+  ['Omeprazole', 'Losec', 'Vial', '40 mg', 'PPI'],
+  ['Pantoprazole', 'Pantoloc', 'Vial', '40 mg', 'PPI'],
+  ['Esomeprazole', 'Nexium', 'Vial', '40 mg', 'PPI'],
+  ['Ranitidine', 'Zantac', 'Ampule', '50 mg/2 mL', 'H2 blocker'],
+  ['Metoclopramide', 'Plasil', 'Ampule', '10 mg/2 mL', 'Antiemetic'],
+  ['Ondansetron', 'Zofran', 'Ampule', '4 mg/2 mL', 'Antiemetic'],
+  ['Ondansetron', 'Zofran', 'Ampule', '8 mg/4 mL', 'Antiemetic'],
+  ['Hyoscine-N-butylbromide', 'Buscopan', 'Ampule', '20 mg/mL', 'Antispasmodic'],
+  ['Oral rehydration salts', 'Hydrite', 'Sachet', '', 'Rehydration'],
+  // ---- inpatient: analgesics, steroids, antihistamines ----
+  ['Paracetamol', '', 'Ampule', '300 mg/2 mL', 'Analgesic/Antipyretic'],
+  ['Paracetamol', '', 'IV bottle', '1 g/100 mL', 'Analgesic/Antipyretic'],
+  ['Ketorolac', '', 'Ampule', '30 mg/mL', 'NSAID'],
+  ['Diclofenac', 'Voltaren', 'Ampule', '75 mg/3 mL', 'NSAID'],
+  ['Tramadol', '', 'Ampule', '50 mg/mL', 'Analgesic'],
+  ['Nalbuphine', 'Nubain', 'Ampule', '10 mg/mL', 'Analgesic'],
+  ['Morphine', '', 'Ampule', '10 mg/mL', 'Opioid analgesic', { s2: true }],
+  ['Dexamethasone', '', 'Ampule', '4 mg/mL', 'Corticosteroid'],
+  ['Hydrocortisone', 'Solu-Cortef', 'Vial', '100 mg', 'Corticosteroid'],
+  ['Hydrocortisone', 'Solu-Cortef', 'Vial', '250 mg', 'Corticosteroid'],
+  ['Methylprednisolone', 'Solu-Medrol', 'Vial', '125 mg', 'Corticosteroid'],
+  ['Diphenhydramine', 'Benadryl', 'Ampule', '50 mg/mL', 'Antihistamine'],
+  // ---- inpatient: cardiovascular, renal, anticoagulants, insulin ----
+  ['Furosemide', 'Lasix', 'Ampule', '20 mg/2 mL', 'Diuretic'],
+  ['Captopril', 'Capoten', 'Tablet', '25 mg', 'Antihypertensive (ACEi)'],
+  ['Clonidine', 'Catapres', 'Tablet', '75 mcg', 'Antihypertensive'],
+  ['Methyldopa', 'Aldomet', 'Tablet', '250 mg', 'Antihypertensive'],
+  ['Hydralazine', 'Apresoline', 'Ampule', '20 mg/mL', 'Antihypertensive'],
+  ['Nicardipine', '', 'Ampule', '10 mg/10 mL', 'Antihypertensive (CCB)'],
+  ['Enoxaparin', 'Clexane', 'Prefilled syringe', '40 mg/0.4 mL', 'Anticoagulant'],
+  ['Heparin', '', 'Vial', '5000 IU/mL', 'Anticoagulant'],
+  ['Insulin regular (human)', 'Humulin R', 'Vial', '100 IU/mL, 10 mL', 'Insulin', { bottle: true }],
+  ['Potassium chloride', '', 'Vial', '40 mEq/20 mL', 'Electrolyte'],
+  ['Sodium bicarbonate', '', 'Ampule', '50 mEq/50 mL (8.4%)', 'Electrolyte'],
+  ['Calcium gluconate', '', 'Ampule', '1 g/10 mL (10%)', 'Electrolyte'],
+  ['Magnesium sulfate', '', 'Ampule', '1 g/2 mL (50%)', 'Electrolyte'],
+  ['Tranexamic acid', 'Hemostan', 'Ampule', '500 mg/5 mL', 'Antifibrinolytic'],
+  ['Tranexamic acid', 'Hemostan', 'Capsule', '500 mg', 'Antifibrinolytic'],
+  // ---- inpatient: OB / newborn ----
+  ['Oxytocin', 'Syntocinon', 'Ampule', '10 IU/mL', 'Uterotonic'],
+  ['Methylergometrine', 'Methergine', 'Ampule', '200 mcg/mL', 'Uterotonic'],
+  ['Phytomenadione (Vitamin K)', '', 'Ampule', '10 mg/mL', 'Vitamin'],
+  ['Erythromycin', '', 'Eye ointment', '0.5%', 'Antibiotic (ophthalmic)'],
+  ['Hepatitis B vaccine (pediatric)', '', 'Vial', '10 mcg/0.5 mL', 'Vaccine', { free: true }],
+  ['BCG vaccine', '', 'Vial', '', 'Vaccine', { free: true }],
+  // ---- inpatient: neuro, respiratory, vitamins ----
+  ['Citicoline', 'Zynapse', 'Ampule', '500 mg/4 mL', 'Neurologic'],
+  ['Citicoline', 'Zynapse', 'Ampule', '1 g/4 mL', 'Neurologic'],
+  ['Phenytoin', 'Dilantin', 'Ampule', '250 mg/5 mL', 'Anticonvulsant'],
+  ['Phenytoin', 'Dilantin', 'Capsule', '100 mg', 'Anticonvulsant'],
+  ['Diazepam', 'Valium', 'Ampule', '10 mg/2 mL', 'Anticonvulsant/Sedative', { s2: true }],
+  ['Midazolam', 'Dormicum', 'Ampule', '15 mg/3 mL', 'Sedative', { s2: true }],
+  ['Phenobarbital', 'Luminal', 'Ampule', '130 mg/mL', 'Anticonvulsant', { s2: true }],
+  ['Mannitol', '', 'IV bottle', '20%, 500 mL', 'Osmotic diuretic', { bottle: true }],
+  ['Vitamin B complex', 'Neurobion', 'Ampule', '3 mL', 'Vitamin'],
+  ['Vitamin B complex', 'Neurobion', 'Tablet', '', 'Vitamin'],
+  ['Acetylcysteine', 'Fluimucil', 'Sachet', '600 mg', 'Mucolytic'],
+  ['Acetylcysteine', 'Fluimucil', 'Ampule', '300 mg/3 mL', 'Mucolytic'],
+  ['Ipratropium', 'Atrovent', 'Nebule', '500 mcg/2 mL', 'Bronchodilator'],
+  ['Aminophylline', '', 'Ampule', '250 mg/10 mL', 'Bronchodilator'],
+  ['Salbutamol', 'Ventolin', 'Syrup', '2 mg/5 mL', 'Bronchodilator'],
+  // ---- IV fluids ----
+  ['D5LR', '', 'IV fluid', '1 L', 'IV fluid'],
+  ['D5LR', '', 'IV fluid', '500 mL', 'IV fluid'],
+  ['PNSS (0.9% NaCl)', '', 'IV fluid', '1 L', 'IV fluid'],
+  ['PNSS (0.9% NaCl)', '', 'IV fluid', '500 mL', 'IV fluid'],
+  ['PLR (Lactated Ringer\'s)', '', 'IV fluid', '1 L', 'IV fluid'],
+  ['D5NSS', '', 'IV fluid', '1 L', 'IV fluid'],
+  ['D5W', '', 'IV fluid', '1 L', 'IV fluid'],
+  ['D5W', '', 'IV fluid', '500 mL', 'IV fluid'],
+  ['D5 0.3% NaCl', '', 'IV fluid', '500 mL', 'IV fluid'],
+  ['D5IMB', '', 'IV fluid', '500 mL', 'IV fluid'],
+  ['D10W', '', 'IV fluid', '500 mL', 'IV fluid'],
+  // ---- ward supplies ----
+  ['IV cannula', '', 'piece', 'G18', 'Supplies'],
+  ['IV cannula', '', 'piece', 'G20', 'Supplies'],
+  ['IV cannula', '', 'piece', 'G22', 'Supplies'],
+  ['IV cannula', '', 'piece', 'G24', 'Supplies'],
+  ['Macrodrip set', '', 'piece', '', 'Supplies'],
+  ['Microdrip set (Soluset)', '', 'piece', '', 'Supplies'],
+  ['Disposable syringe', '', 'piece', '1 mL', 'Supplies'],
+  ['Disposable syringe', '', 'piece', '3 mL', 'Supplies'],
+  ['Disposable syringe', '', 'piece', '5 mL', 'Supplies'],
+  ['Disposable syringe', '', 'piece', '10 mL', 'Supplies'],
+  ['Foley catheter', '', 'piece', 'Fr 16', 'Supplies'],
+  ['Urine bag', '', 'piece', '', 'Supplies'],
+  ['Nebulizer kit', '', 'piece', '', 'Supplies'],
+  ['Sterile gloves', '', 'pair', '7.5', 'Supplies'],
+  ['Micropore tape', '', 'roll', '1 inch', 'Supplies'],
+];
+// other names a drug is ordered by (shorthand, old names, combination spellings) — lowercase
+const DRUG_ALIASES = {
+  'Salbutamol + Ipratropium': ['salbutamol-ipratropium', 'salbutamol ipratropium', 'combivent'],
+  'Ferrous sulfate + Folic acid': ['ferrous sulfate', 'feso4 + folic acid', 'feso4'],
+  'Co-amoxiclav': ['co-amoxiclav', 'coamoxiclav', 'amoxicillin-clavulanate', 'amoxicillin clavulanate'],
+  'Ampicillin-Sulbactam': ['ampicillin sulbactam', 'ampi-sul', 'ampisul', 'ampicillin-sulbactam'],
+  'Piperacillin-Tazobactam': ['piperacillin tazobactam', 'pip-taz', 'piptaz'],
+  'Hyoscine-N-butylbromide': ['hyoscine', 'hnbb', 'butylscopolamine'],
+  'Oral rehydration salts': ['ors', 'oresol', 'oral rehydration solution'],
+  'Phytomenadione (Vitamin K)': ['vitamin k', 'vit k', 'vit. k', 'phytonadione', 'phytomenadione', 'vitamin k1'],
+  'Hepatitis B vaccine (pediatric)': ['hepatitis b vaccine', 'hep b vaccine', 'hepa b vaccine', 'hbv vaccine'],
+  'BCG vaccine': ['bcg'],
+  'Insulin regular (human)': ['regular insulin', 'insulin regular', 'humulin r', 'insulin'],
+  'Methylergometrine': ['methylergonovine', 'methergine'],
+  'Vitamin B complex': ['neurobion', 'vitamin b complex', 'vit b complex', 'b complex'],
+  'Acetylcysteine': ['nac'],
+  'Cholecalciferol': ['vitamin d3', 'vitamin d'],
+  'Ascorbic acid': ['vitamin c'],
+  'Multivitamins + Minerals': ['multivitamins', 'multivitamin'],
+  'Potassium chloride': ['kcl'],
+  'Sodium bicarbonate': ['nahco3', 'nahco'],
+  'Magnesium sulfate': ['mgso4'],
+  'Calcium gluconate': ['ca gluconate'],
+  'Tranexamic acid': ['txa'],
+  'D5LR': ['d5lr', 'd5 lr', 'd5-lr', 'dextrose 5% in lactated ringer\'s'],
+  'PNSS (0.9% NaCl)': ['pnss', 'nss', 'plain nss', '0.9 nacl', '0.9% nacl', 'normal saline', 'pnss 0.9'],
+  'PLR (Lactated Ringer\'s)': ['plr', 'lr', 'lrs', 'lactated ringer\'s', 'lactated ringers', 'plain lr'],
+  'D5NSS': ['d5nss', 'd5 nss', 'd5 0.9', 'd5 0.9% nacl'],
+  'D5W': ['d5w', 'd5 water', 'dextrose 5% in water', 'd5w (dextrose 5% in water)'],
+  'D5 0.3% NaCl': ['d5 0.3', 'd5 0.3 nacl', 'd5 0.3% nacl', 'd5 .3 nacl', 'd5 0.3nacl'],
+  'D5IMB': ['d5imb', 'd5 imb'],
+  'D10W': ['d10w', 'd10', 'd10 water'],
+  'IV cannula': ['iv cannula', 'iv cath', 'iv catheter', 'venoflon', 'jelco', 'cannula'],
+  'Macrodrip set': ['macroset', 'macro set', 'macrodrip', 'iv set'],
+  'Microdrip set (Soluset)': ['soluset', 'microset', 'micro set', 'microdrip'],
+  'Disposable syringe': ['syringe'],
+  'Foley catheter': ['foley', 'fc'],
+};
+// staff additions, shared through Firebase (drugDb/<id> = {g,b,f,s,c,s2})
+let customDrugs = {};
+let drugIndexCache = null;
+function allDrugs() {
+  return [
+    ...DRUG_DB_BASE.map(([g, b, f, s, c, x]) => ({ g, b, f, s, c, s2: !!x?.s2, bottle: !!x?.bottle, free: !!x?.free })),
+    ...Object.entries(customDrugs).filter(([, d]) => d && d.g).map(([id, d]) => ({ g: d.g, b: d.b || '', f: d.f || '', s: d.s || '', c: d.c || '', s2: !!d.s2, id, custom: true }))
+  ];
+}
+// search keys (generic, brand, aliases) → generic; groups = generic → its entries
+function drugIndex() {
+  if (drugIndexCache) return drugIndexCache;
+  const groups = new Map(), keys = new Map();
+  allDrugs().forEach(d => {
+    if (!groups.has(d.g)) groups.set(d.g, []);
+    groups.get(d.g).push(d);
+    [d.g, d.b, ...(DRUG_ALIASES[d.g] || [])].filter(Boolean).forEach(k => {
+      k = k.toLowerCase().trim(); if (k.length >= 2 && !keys.has(k)) keys.set(k, d.g);
+    });
+  });
+  drugIndexCache = { groups, keys: [...keys.entries()] };
+  return drugIndexCache;
+}
+const FORM_CLASS = { 'Vial': 'inj', 'Ampule': 'inj', 'IV bottle': 'inj', 'Prefilled syringe': 'inj',
+  'Tablet': 'oral', 'Capsule': 'oral', 'Sachet': 'oral', 'Syrup': 'liquid', 'Suspension': 'liquid', 'Drops': 'liquid',
+  'Nebule': 'neb', 'MDI': 'inhal', 'Eye ointment': 'topical', 'Ointment': 'topical', 'Cream': 'topical', 'Eye drops': 'topical',
+  'IV fluid': 'fluid' };
+const RX_FORMS = Object.keys(FORM_CLASS).concat(['piece', 'pair', 'roll', 'bottle', 'box']);
+// dispensed as one bottle / tube / inhaler — no tablet-style count
+const RX_ONE_CONTAINER = new Set(['liquid', 'inhal', 'topical']);
+const RX_FORM_PRINT = { 'Vial': 'vial', 'Ampule': 'amp', 'IV bottle': 'IV bottle', 'Prefilled syringe': 'prefilled syringe',
+  'Tablet': 'tab', 'Capsule': 'cap', 'Sachet': 'sachet', 'Syrup': 'syrup', 'Suspension': 'suspension', 'Drops': 'drops',
+  'Nebule': 'nebule', 'MDI': 'inhaler (MDI)', 'Eye ointment': 'eye ointment', 'Ointment': 'ointment', 'Cream': 'cream', 'Eye drops': 'eye drops' };
+function drugLabel(d) { return [d.g, d.s, RX_FORM_PRINT[d.f] || ''].filter(Boolean).join(' ').replace(/\s+/g, ' '); }
+
+function wordIndex(t, key) {
+  let from = 0;
+  for (;;) {
+    const i = t.indexOf(key, from); if (i < 0) return -1;
+    const b = t[i - 1], a = t[i + key.length];
+    if ((!b || !/[a-z0-9]/.test(b)) && (!a || !/[a-z0-9]/.test(a))) return i;
+    from = i + 1;
+  }
+}
+// the drug mentioned FIRST in the text (longest name wins at the same spot)
+function findDrugIn(text) {
+  const t = String(text || '').toLowerCase();
+  let best = null;
+  for (const [key, gen] of drugIndex().keys) {
+    const i = wordIndex(t, key); if (i < 0) continue;
+    if (!best || i < best.i || (i === best.i && key.length > best.key.length)) best = { i, key, gen };
+  }
+  return best;
+}
+function rxNormUnit(u) {
+  u = u.toLowerCase();
+  if (u === 'g' || u === 'gm') return ['mg', 1000];
+  if (u === 'mg') return ['mg', 1];
+  if (u === 'mcg' || u === 'ug' || u === 'µg') return ['mg', 0.001];
+  if (/^(iu|units?|u)$/.test(u)) return ['iu', 1];
+  if (u === 'meq') return ['meq', 1];
+  if (u === 'ml' || u === 'cc') return ['ml', 1];
+  if (u === 'l') return ['ml', 1000];
+  return null;
+}
+function rxAmount(str) {
+  const m = String(str || '').replace(/(\d),(\d{3})/g, '$1$2').match(/(\d+(?:\.\d+)?)\s*(mg|gm|g|mcg|ug|µg|iu|units?|u|meq|ml|cc|l)(?![a-z])/i);
+  if (!m) return null;
+  const n = rxNormUnit(m[2]);
+  return n ? { v: parseFloat(m[1]) * n[1], u: n[0], text: m[0] } : null;
+}
+function rxRouteClass(t) {
+  if (/\b(eye|eyes|ophth\w*|oint\w*|cream|topical)\b/.test(t)) return 'topical';
+  if (/\bneb\w*/.test(t)) return 'neb';
+  if (/\b(mdi|puffs?|inhaler)\b/.test(t)) return 'inhal';
+  if (/\b(iv|ivtt|ivp|im|sc|sq|subcut\w*|id|infusion|slow iv)\b/.test(t)) return 'inj';
+  if (/\b(syr|syrup|susp\w*|drops|tsp)\b/.test(t)) return 'liquid';
+  if (/\b(tabs?|tablets?|caps?|capsules?|po|sachets?|orally|per orem)\b/.test(t)) return 'oral';
+  return '';
+}
+function rxExplicitForm(t) {
+  if (/\b(tabs?|tablets?)\b/.test(t)) return 'Tablet';
+  if (/\b(caps?|capsules?)\b/.test(t)) return 'Capsule';
+  if (/\bsachets?\b/.test(t)) return 'Sachet';
+  return '';
+}
+// doses per day (a number), 'once' for a single dose, or null when the order gives no frequency
+function rxFreq(t) {
+  const q = t.match(/\bq\s*(\d+(?:\.\d+)?)\s*(h|hr|hrs|hours?|min|mins|minutes?)?(?![a-z])/);
+  if (q && !/^min/.test(q[2] || '') && +q[1] > 0) return 24 / +q[1];
+  if (/\b(bid|b\.i\.d\.?)(?![a-z])/.test(t)) return 2;
+  if (/\b(tid|t\.i\.d\.?)(?![a-z])/.test(t)) return 3;
+  if (/\b(qid|q\.i\.d\.?)(?![a-z])/.test(t)) return 4;
+  if (/\b(od|qd|o\.d\.?|once a day|once daily|daily|hs|qhs|qam|qpm|at bedtime)(?![a-z])/.test(t)) return 1;
+  if (/\b(stat|now|once|single dose|one dose)(?![a-z])/.test(t)) return 'once';
+  return null;
+}
+function rxDays(t) {
+  let m = t.match(/\b(?:x|for)\s*(\d+)\s*(?:days?|d)(?![a-z])/); if (m) return +m[1];
+  m = t.match(/\b(?:x|for)\s*(\d+)\s*(?:weeks?|wks?)(?![a-z])/); if (m) return 7 * m[1];
+  return null;
+}
+function rxDoseCount(t) { const m = t.match(/\bx\s*(\d+)\s*doses?\b/); return m ? +m[1] : null; }
+const RX_NUM_WORDS = { '½': 0.5, 'half': 0.5, 'one': 1, 'two': 2, 'three': 3, 'four': 4 };
+function rxUnitsPerDose(t, entry, dose) {
+  const m = t.match(/(\d+(?:\.\d+)?|½|half|one|two|three|four)\s*(tabs?|tablets?|caps?|capsules?|nebules?|nebs?|amps?|ampules?|ampoules?|vials?|sachets?|bottles?|pcs?|pieces?)\b/);
+  if (m) return RX_NUM_WORDS[m[1]] ?? parseFloat(m[1]);
+  const str = rxAmount(entry?.s);
+  if (dose && str && dose.u === str.u && str.v > 0) return dose.v / str.v;
+  return 1;
+}
+// pick the entry (form + strength) for a generic: the route/form the order names, then the strength
+// that covers the dose with the least waste (2 g Ceftriaxone = 2 × 1 g vials)
+function rxPickEntry(group, cls, form, dose) {
+  let c = group;
+  if (form) { const f = c.filter(e => e.f === form); if (f.length) c = f; else if (cls) c = c.filter(e => FORM_CLASS[e.f] === cls); }
+  else if (cls) c = c.filter(e => FORM_CLASS[e.f] === cls);
+  if (!c.length) return null;
+  if (dose) {
+    let best = null;
+    c.forEach(e => {
+      const s = rxAmount(e.s); if (!s || s.u !== dose.u || !s.v) return;
+      const n = Math.ceil(dose.v / s.v - 1e-9), waste = n * s.v - dose.v;
+      if (!best || waste < best.waste - 1e-9 || (Math.abs(waste - best.waste) < 1e-9 && n < best.n)) best = { e, n, waste };
+    });
+    if (best) return best.e;
+  }
+  return c[0];
+}
+function rxQty(calc, defDays) {
+  if (!calc) return '';
+  if (calc.fixed != null) return calc.fixed;
+  const e = calc.entry;
+  if (!e) return '';
+  if (RX_ONE_CONTAINER.has(FORM_CLASS[e.f]) || e.bottle) return 1;
+  const per = calc.perDose || 1;
+  if (calc.doseCount) return Math.ceil(per * calc.doseCount - 1e-9);
+  if (calc.freq === 'once' || (calc.freq == null && !calc.days)) return Math.max(1, Math.ceil(per - 1e-9));
+  const doses = (calc.freq || 1) * (calc.days || defDays);
+  return Math.max(1, Math.ceil(per * doses - 1e-9));
+}
+// IV fluid: bottles for one day of the ordered rate (a bottle "to run for 8 hours" = 1)
+function rxIvfBottles(t, volMl) {
+  let m;
+  volMl = volMl || 1000;
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:ugtts?|µgtts?|mcgtts?|microgtts?|micro\s*gtts?)\s*\/?\s*min/))) return Math.max(1, Math.ceil(parseFloat(m[1]) * 24 / volMl));
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:gtts?|drops?)\s*\/?\s*min/))) return Math.max(1, Math.ceil(parseFloat(m[1]) * 3 * 24 / volMl));
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:cc|ml)\s*\/\s*(?:h|hr|hour)/))) return Math.max(1, Math.ceil(parseFloat(m[1]) * 24 / volMl));
+  if (/\bto run\b|\bfor\s*\d+\s*(?:h|hrs?|hours?)\b/.test(t)) return 1;
+  if ((m = t.match(/\b(?:x|q)\s*(\d+)\s*(?:h|hrs?|hours?)(?![a-z])/))) return Math.max(1, Math.ceil(24 / parseFloat(m[1])));
+  return 1;
+}
+function rxSigFrom(text, key) {
+  const i = wordIndex(text.toLowerCase(), key);
+  let rest = i >= 0 ? (text.slice(0, i) + ' ' + text.slice(i + key.length)) : text;
+  return rest.replace(/\s+/g, ' ').replace(/^[\s,;:.\-–]+|[\s,;:.\-–]+$/g, '').replace(/^\([^)]*\)\s*/, '').trim();
+}
+let rxSeq = 0;
+function rxItem(o) { return { id: ++rxSeq, on: true, label: '', qty: '', sig: '', note: '', s2: false, auto: true, calc: null, src: '', ...o }; }
+
+// one order line → Rx items ([] when the line orders nothing to buy)
+function parseRxLine(rawLine) {
+  let line = String(rawLine || '').trim()
+    .replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '')
+    .replace(/^(?:therapeutics|meds?|medications?|ivf|iv fluids?)\s*:\s*/i, '').trim();
+  if (!line) return [];
+  const low0 = line.toLowerCase();
+  if (/^(hold|discontinue|d\/c|dc|stop|omit|no more)\b/.test(low0)) return [];
+  const continued = /^(continue|cont\.?)\b/.test(low0);
+  line = line.replace(/^(?:shift|change|switch)\b.*?\bto\b\s*/i, '')
+             .replace(/^(?:start|give|add|resume|continue|cont\.?|then|may give|please give)\s+/i, '').trim();
+  const expanded = expandMeds(line);
+  let hit = findDrugIn(expanded), text = expanded;
+  if (!hit) { hit = findDrugIn(line); text = line; }
+  const low = text.toLowerCase();
+  if (!hit) {
+    // not in the drug list — offer it (unticked) only if it reads like a medicine order (it has a dose)
+    if (!rxAmount(line)) return [];
+    return [rxItem({ on: false, label: line, note: 'Not in the drug list — check the name, tick to print as typed', src: rawLine, auto: false })];
+  }
+  const group = drugIndex().groups.get(hit.gen) || [];
+  // ---- IV fluids: bottles for one day, plus anything added to the bottle ----
+  if (group.some(e => e.f === 'IV fluid')) {
+    const parts = text.split(/\s*\+\s*/);
+    const vol = rxAmount(parts[0]);
+    const fluid = group.find(e => vol && rxAmount(e.s)?.u === 'ml' && Math.abs(rxAmount(e.s).v - vol.v) < 1) || group[0];
+    const bottles = rxIvfBottles(low, rxAmount(fluid.s)?.v);
+    const items = [rxItem({ label: drugLabel(fluid), qty: bottles, sig: rxSigFrom(text, hit.key), src: rawLine,
+      calc: { entry: fluid, fixed: bottles }, info: bottles > 1 ? 'Bottles for one day at the ordered rate' : '' })];
+    parts.slice(1).forEach(seg => {
+      const h = findDrugIn(seg); if (!h) return;
+      const g = drugIndex().groups.get(h.gen) || [];
+      const dose = rxAmount(seg.slice(h.i + h.key.length)) || rxAmount(seg);
+      const entry = rxPickEntry(g, 'inj', '', dose); if (!entry) return;
+      const per = rxUnitsPerDose(seg.toLowerCase(), entry, dose);
+      const qty = Math.max(1, Math.ceil(per * bottles - 1e-9));
+      const doseText = dose ? dose.text : (seg.match(/(\d+(?:\.\d+)?|½|one|two)\s*(?:amps?|ampules?|ampoules?|vials?)\b/i)?.[0] || '');
+      items.push(rxItem({ label: drugLabel(entry), qty, s2: entry.s2, on: !entry.s2,
+        sig: `${doseText} added to each ${fluid.g} ${fluid.s}`.trim(), src: rawLine, calc: { entry, fixed: qty } }));
+    });
+    return items;
+  }
+  // ---- medicines ----
+  const after = text.slice(hit.i + hit.key.length);
+  const dose = rxAmount(after);
+  const cls = rxRouteClass(low), form = rxExplicitForm(after.toLowerCase());
+  const entry = rxPickEntry(group, cls, form, dose);
+  if (!entry) {
+    return [rxItem({ label: [hit.gen, dose?.text].filter(Boolean).join(' '), sig: rxSigFrom(text, hit.key), src: rawLine, auto: false,
+      note: `This form of ${hit.gen} isn't in the drug list yet — check the item and quantity` })];
+  }
+  const calc = { entry, perDose: rxUnitsPerDose(low, entry, dose), freq: rxFreq(low), days: rxDays(low), doseCount: rxDoseCount(low) };
+  const it = rxItem({ label: drugLabel(entry), sig: rxSigFrom(text, hit.key), src: rawLine, calc, s2: entry.s2 });
+  if (entry.s2) { it.on = false; it.note = 'S2 drug — needs the yellow prescription; write it by hand'; }
+  else if (entry.free) { it.on = false; it.info = 'Free from DOH — tick only if the patient has to buy it'; }
+  else if (continued) { it.on = false; it.note = 'Continued order — tick if the patient still needs to buy it'; }
+  else if (/\bprn\b/.test(low) && calc.freq && calc.freq !== 'once') it.note = 'PRN — counted as if every dose is given; lower it if needed';
+  return [it];
+}
+function parseRxText(text) {
+  return String(text || '').split('\n').flatMap(l => l.includes(';') && !/\+/.test(l) ? l.split(/;\s*/) : [l])
+    .flatMap(parseRxLine);
+}
+
+/* ---- Rx window ---- */
+let rxItems = [], rxPatient = null;
+function ptrOf(name) { return (name && doctorLicenses[licKey(name) + '__ptr']) || ''; }
+async function savePtr(name, ptr) {
+  if (!name || !ptr || ptr === ptrOf(name)) return;
+  doctorLicenses[licKey(name) + '__ptr'] = ptr;
+  try { await db.ref('doctorLicenses/' + licKey(name) + '__ptr').set(ptr); }
+  catch (e) { showToast('⚠️ PTR No. printed but could not be saved for next time'); }
+}
+function rxDefDays() { return Math.max(1, parseInt(document.getElementById('rx-days').value, 10) || 3); }
+function openRxModal(patient, text, sourceLabel) {
+  rxPatient = patient;
+  rxItems = parseRxText(text);
+  rxItems.forEach(it => { if (it.auto && it.calc) it.qty = rxQty(it.calc, rxDefDays()); });
+  document.getElementById('rx-title').textContent = '🖨️ Rx — ' + (patient.name || 'patient');
+  document.getElementById('rx-source').textContent = sourceLabel || '';
+  document.getElementById('rx-physician').value = patient.physician || currentDoctorName || '';
+  document.getElementById('rx-date').value = localDateStr(Date.now());
+  rxPhysicianChanged();
+  rxFillDrugList();
+  document.getElementById('rx-add').value = '';
+  renderRxItems();
+  document.getElementById('rx-modal').classList.add('open');
+  scrollModalTop('rx-modal');
+}
+function closeRxModal() { document.getElementById('rx-modal').classList.remove('open'); }
+function rxPhysicianChanged() {
+  const n = document.getElementById('rx-physician').value.trim();
+  document.getElementById('rx-license').value = licenseOf(n);
+  document.getElementById('rx-ptr').value = ptrOf(n);
+}
+function rxFillDrugList() {
+  const dl = document.getElementById('rx-drug-list');
+  dl.innerHTML = allDrugs().map(d => `<option value="${esc(drugLabel(d))}" label="${esc([d.b, d.c].filter(Boolean).join(' · '))}">`).join('');
+}
+function rxRecalc() {
+  rxItems.forEach(it => { if (it.auto && it.calc) it.qty = rxQty(it.calc, rxDefDays()); });
+  renderRxItems();
+}
+function renderRxItems() {
+  const box = document.getElementById('rx-items');
+  if (!rxItems.length) {
+    box.innerHTML = '<div class="rx-empty">No medicines found in the orders. Add them below.</div>';
+  } else {
+    box.innerHTML = rxItems.map((it, i) => `
+      <div class="rx-row${it.on ? '' : ' rx-off'}${it.note ? ' rx-warn' : ''}">
+        <input type="checkbox" ${it.on ? 'checked' : ''} onchange="rxSet(${i}, 'on', this.checked)" title="Print this item">
+        <div class="rx-main">
+          <input class="rx-label" list="rx-drug-list" value="${esc(it.label)}" onchange="rxLabelChanged(${i}, this.value)" placeholder="Medicine / supply">
+          <input class="rx-sig" value="${esc(it.sig)}" oninput="rxSet(${i}, 'sig', this.value, true)" placeholder="Sig (how to give it)">
+          ${it.note || it.info || it.src ? `<div class="rx-note">${[it.note ? '⚠️ ' + esc(it.note) : '', it.info ? esc(it.info) : '', it.src ? 'Order: ' + esc(it.src) : ''].filter(Boolean).join(' · ')}</div>` : ''}
+        </div>
+        <div class="rx-qty-wrap"><span>#</span><input class="rx-qty" value="${esc(it.qty)}" oninput="rxSet(${i}, 'qty', this.value, true)"></div>
+        <button class="btn btn-outline btn-sm" onclick="rxRemove(${i})" title="Remove">✕</button>
+      </div>`).join('');
+  }
+  const n = rxItems.filter(it => it.on && it.label.trim()).length;
+  const btn = document.getElementById('rx-print-btn');
+  btn.textContent = n ? `🖨️ Print Rx (${n} item${n > 1 ? 's' : ''}, ${Math.ceil(n / RX_PER_SLIP)} slip${n > RX_PER_SLIP ? 's' : ''})` : '🖨️ Print Rx';
+  btn.disabled = !n;
+}
+function rxSet(i, k, v, quiet) {
+  const it = rxItems[i]; if (!it) return;
+  it[k] = v;
+  if (k === 'qty') it.auto = false;
+  // typing in a box must not re-draw the list (it would steal the cursor)
+  if (!quiet) renderRxItems();
+}
+function rxLabelChanged(i, v) {
+  const it = rxItems[i]; if (!it) return;
+  it.label = v;
+  const d = allDrugs().find(x => drugLabel(x) === v);
+  if (d) {
+    it.s2 = d.s2;
+    it.calc = it.calc ? { ...it.calc, entry: d, fixed: it.calc.fixed } : { entry: d, perDose: 1, freq: null, days: null };
+    if (it.calc.fixed == null) { const s = rxAmount(it.sig); it.calc.perDose = rxUnitsPerDose((it.sig || '').toLowerCase(), d, s); }
+    it.auto = true; it.qty = rxQty(it.calc, rxDefDays());
+    it.note = d.s2 ? 'S2 drug — needs the yellow prescription; write it by hand' : '';
+  }
+  renderRxItems();
+}
+function rxRemove(i) { rxItems.splice(i, 1); renderRxItems(); }
+function rxAddFromSearch() {
+  const el = document.getElementById('rx-add');
+  const v = el.value.trim(); if (!v) return;
+  const d = allDrugs().find(x => drugLabel(x).toLowerCase() === v.toLowerCase());
+  if (d) rxItems.push(rxItem({ label: drugLabel(d), qty: 1, s2: d.s2, on: !d.s2, calc: { entry: d, perDose: 1, freq: 'once' },
+    note: d.s2 ? 'S2 drug — needs the yellow prescription; write it by hand' : '' }));
+  else {
+    const parsed = parseRxLine(v);
+    if (parsed.length) parsed.forEach(it => { it.on = !it.s2; if (it.auto && it.calc) it.qty = rxQty(it.calc, rxDefDays()); rxItems.push(it); });
+    else rxItems.push(rxItem({ label: v, auto: false }));
+  }
+  el.value = '';
+  renderRxItems();
+}
+
+/* ---- A6 print ---- */
+const RX_PER_SLIP = 6;
+const RX_PRINT_STYLE = `
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Georgia,'Times New Roman',serif;color:#111}
+  .rx-slip{width:105mm;height:148mm;padding:6mm 7mm 5mm;display:flex;flex-direction:column;page-break-after:always;overflow:hidden}
+  .rx-slip:last-child{page-break-after:auto}
+  .rx-head{display:flex;align-items:center;gap:6pt;border-bottom:1.2pt solid #111;padding-bottom:4pt}
+  .rx-head img{width:30pt;height:30pt;object-fit:contain}
+  .rx-hosp{font-size:8.6pt;font-weight:bold;line-height:1.15}
+  .rx-addr{font-size:6.6pt;color:#444;margin-top:1pt}
+  .rx-pt{font-size:7.8pt;margin-top:5pt;line-height:1.55}
+  .rx-pt-row{display:flex;gap:8pt}
+  .rx-pt-row > div{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rx-pt-row > div.rx-wide{flex:1.6}
+  .rx-pt span{color:#555}
+  .rx-pt b{font-weight:bold}
+  .rx-blank{display:inline-block;border-bottom:.6pt solid #333;min-width:60mm;height:9pt;vertical-align:bottom}
+  .rx-symbol{font-family:'Segoe UI Symbol','Cambria Math','DejaVu Sans',serif;font-size:22pt;margin:4pt 0 1pt;line-height:1}
+  .rx-list{margin:0;padding-left:13pt;font-size:8.8pt}
+  .rx-list li{margin-bottom:5pt;page-break-inside:avoid}
+  .rx-drug{font-weight:bold;display:flex;justify-content:space-between;gap:6pt}
+  .rx-drug .rx-q{white-space:nowrap}
+  .rx-sigline-text{font-style:italic;font-size:8.2pt;margin-top:1pt}
+  .rx-foot{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end}
+  .rx-doc{text-align:center;min-width:52mm}
+  .rx-doc-line{border-top:.8pt solid #111;margin-bottom:2pt}
+  .rx-doc-name{font-size:8.4pt;font-weight:bold}
+  .rx-doc-lic{font-size:6.8pt;color:#333;margin-top:1pt;line-height:1.35}
+  .rx-page{font-size:6.6pt;color:#666}
+  @media print{@page{size:A6 portrait;margin:0}}`;
+function rxDoctorName(n) {
+  n = String(n || '').trim().replace(/^dr\.?\s+/i, '');
+  return n ? n + ', M.D.' : '';
+}
+function buildRxSlipsHTML(p, items, opts) {
+  const logoUrl = new URL('logo.png', location.href).href;
+  const chunks = [];
+  for (let i = 0; i < items.length; i += RX_PER_SLIP) chunks.push(items.slice(i, i + RX_PER_SLIP));
+  const age = p.admitType === 'newborn' && !(+p.age) ? 'Newborn' : (p.age !== undefined && p.age !== '' ? `${p.age} ${ageUnitLabel(p)}`.trim() : '');
+  const ward = [wardMap[p.ward]?.label || p.ward, p.room].filter(Boolean).join(' / ');
+  return chunks.map((list, ci) => `
+    <div class="rx-slip">
+      <div class="rx-head"><img src="${logoUrl}" alt="logo"><div>
+        <div class="rx-hosp">Congressman Lamberto L. Macias Memorial Hospital</div>
+        <div class="rx-addr">Poblacion III, Siaton, Negros Oriental</div></div></div>
+      <div class="rx-pt">
+        <div class="rx-pt-row"><div class="rx-wide"><span>Name:</span> <b>${esc(p.name || '')}</b></div><div><span>Date:</span> ${esc(fmtDate(opts.date))}</div></div>
+        <div class="rx-pt-row"><div><span>Age/Sex:</span> ${esc([age, (p.sex || '').charAt(0).toUpperCase()].filter(Boolean).join(', '))}</div><div class="rx-wide"><span>Ward/Bed:</span> ${esc(ward)}</div></div>
+        <div class="rx-pt-row"><div><span>Address:</span> <span class="rx-blank"></span></div></div>
+      </div>
+      <div class="rx-symbol">℞</div>
+      <ol class="rx-list" start="${ci * RX_PER_SLIP + 1}">${list.map(it => `<li>
+        <div class="rx-drug"><span>${esc(it.label)}${opts.brand && it.calc?.entry?.b ? ` (${esc(it.calc.entry.b)})` : ''}</span><span class="rx-q">${it.qty !== '' && it.qty != null ? '#' + esc(it.qty) : ''}</span></div>
+        ${it.sig ? `<div class="rx-sigline-text">Sig: ${esc(it.sig)}</div>` : ''}</li>`).join('')}</ol>
+      <div class="rx-foot">
+        <div class="rx-page">${chunks.length > 1 ? `Page ${ci + 1} of ${chunks.length}` : ''}</div>
+        <div class="rx-doc"><div class="rx-doc-line"></div>
+          <div class="rx-doc-name">${esc(rxDoctorName(opts.physician))}</div>
+          <div class="rx-doc-lic">License No. ${opts.license ? esc(opts.license) : '__________'}<br>PTR No. ${opts.ptr ? esc(opts.ptr) : '__________'}</div>
+        </div>
+      </div>
+    </div>`).join('');
+}
+async function printRx() {
+  const items = rxItems.filter(it => it.on && it.label.trim()).map(it => ({ ...it, label: it.label.trim(), sig: expandMeds(it.sig.trim()) }));
+  if (!items.length) { showToast('⚠️ Tick at least one item to print'); return; }
+  const physician = document.getElementById('rx-physician').value.trim();
+  const license = document.getElementById('rx-license').value.trim();
+  const ptr = document.getElementById('rx-ptr').value.trim();
+  const opts = { physician, license, ptr, date: document.getElementById('rx-date').value || localDateStr(Date.now()),
+                 brand: document.getElementById('rx-brand').checked };
+  openPrintWindow(buildRxSlipsHTML(rxPatient || {}, items, opts), `Rx — ${rxPatient?.name || ''}`, RX_PRINT_STYLE);
+  await saveLicense(physician, license);
+  await savePtr(physician, ptr);
+}
+
+/* ---- where the Rx button reads its orders from ---- */
+function openRxFromAdmit() {
+  const d = admitFormOrderData();
+  if (!d.name) { showToast('⚠️ Enter the patient name first'); return; }
+  const meds = d.isEdit ? latestLogEntry(d.meds) : d.meds;
+  // Direct to DR: the delivery-room IV fluid is bought too
+  const ivf = [d.orderKind === 'directDR' && !d.postpartumOnly ? ORDER_SETS.labor.ivf : '', d.ivf].filter(Boolean).join('\n');
+  openRxModal(d, [ivf, meds].filter(Boolean).join('\n'), 'From the Admit form: IVF + Therapeutics');
+}
+function openRxFromHistory() {
+  const id = document.getElementById('history-id').value;
+  const { p } = findPatient(id); if (!p) return;
+  const v = k => document.getElementById('hist-' + k)?.value.trim() || '';
+  openRxModal(p, [v('admIvf'), v('admMeds')].filter(Boolean).join('\n'), 'From the admitting orders (day 1)');
+}
+function openRxFromRounds() {
+  const p = patients[document.getElementById('rounds-id').value]; if (!p) return;
+  openRxModal(p, document.getElementById('r-orders').value, "From this round's New Orders");
+}
+
+/* ---- Drug list (view all; add / remove staff additions) ---- */
+function openDrugDbModal() {
+  document.getElementById('drugdb-search').value = '';
+  renderDrugDb();
+  document.getElementById('drugdb-modal').classList.add('open');
+  scrollModalTop('drugdb-modal');
+}
+function closeDrugDbModal() { document.getElementById('drugdb-modal').classList.remove('open'); }
+function renderDrugDb() {
+  const q = document.getElementById('drugdb-search').value.trim().toLowerCase();
+  const list = allDrugs().filter(d => !q || [d.g, d.b, d.c, d.f, d.s, ...(DRUG_ALIASES[d.g] || [])].join(' ').toLowerCase().includes(q));
+  document.getElementById('drugdb-count').textContent = `${list.length} of ${allDrugs().length}`;
+  document.getElementById('drugdb-list').innerHTML = list.slice(0, 300).map(d => `
+    <div class="drugdb-row">
+      <div><b>${esc(d.g)}</b> ${esc(d.s)} <span class="drugdb-form">${esc(d.f)}</span>${d.s2 ? ' <span class="drugdb-s2">S2</span>' : ''}
+        <div class="drugdb-sub">${esc([d.b, d.c].filter(Boolean).join(' · '))}${d.custom ? ' · added by staff' : ''}</div></div>
+      ${d.custom ? `<button class="btn btn-outline btn-sm" onclick="deleteCustomDrug('${esc(d.id)}')" title="Remove">🗑️</button>` : ''}
+    </div>`).join('') + (list.length > 300 ? '<div class="drugdb-sub">Showing the first 300 — search to narrow down.</div>' : '');
+}
+async function addCustomDrug() {
+  const val = id => document.getElementById(id).value.trim();
+  const g = val('dd-generic');
+  if (!g) { showToast('⚠️ Enter the generic name'); return; }
+  const d = { g, b: val('dd-brand'), f: val('dd-form'), s: val('dd-strength'), c: val('dd-category'), s2: document.getElementById('dd-s2').checked };
+  if (allDrugs().some(x => x.g.toLowerCase() === g.toLowerCase() && x.f === d.f && x.s.toLowerCase() === d.s.toLowerCase())) { showToast('That medicine is already in the list'); return; }
+  const key = 'd' + Date.now().toString(36);
+  customDrugs[key] = d; drugIndexCache = null;
+  ['dd-generic', 'dd-brand', 'dd-strength', 'dd-category'].forEach(id => { document.getElementById(id).value = ''; });
+  document.getElementById('dd-s2').checked = false;
+  renderDrugDb(); rxFillDrugList();
+  try { await db.ref('drugDb/' + key).set(d); showToast('✓ Added to the drug list for everyone'); }
+  catch (e) { showToast('⚠️ Added for now, but could not be saved to the shared list'); }
+}
+async function deleteCustomDrug(key) {
+  if (!customDrugs[key] || !confirm(`Remove ${customDrugs[key].g} ${customDrugs[key].s || ''} from the drug list?`)) return;
+  delete customDrugs[key]; drugIndexCache = null;
+  renderDrugDb(); rxFillDrugList();
+  try { await db.ref('drugDb/' + key).remove(); } catch (e) { showToast('⚠️ Could not remove it from the shared list'); }
 }
 
 /* ===== DOCTOR'S ORDER → iHOMIS (one box per line) =====
