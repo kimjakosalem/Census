@@ -252,6 +252,15 @@ if ('serviceWorker' in navigator) {
   .rx-step{display:flex;flex-direction:column;gap:2px}
   .rx-step button{width:24px;height:17px;padding:0;font-size:9px;line-height:1;border:1px solid var(--border);background:var(--bg2);color:var(--text2);border-radius:4px;cursor:pointer}
   .rx-step button:hover{border-color:#4f7ef8;color:var(--text)}
+  /* Lab / Imaging request window */
+  .req-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:4px}
+  @media (max-width:640px){.req-cols{grid-template-columns:1fr}}
+  .req-col{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:6px}
+  .req-col-head{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--text2);display:flex;justify-content:space-between}
+  .req-col-head span{font-weight:500;text-transform:none;letter-spacing:0;color:var(--text3)}
+  .req-item{display:flex;align-items:center;gap:8px;font-size:13px;padding:4px 2px;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:400;color:var(--text);margin:0}
+  .req-item span{flex:1}
+  .req-move{font-size:10px;padding:1px 6px;border:1px solid var(--border);background:var(--bg2);color:var(--text3);border-radius:4px;cursor:pointer;white-space:nowrap}
   .rx-empty{font-size:12.5px;color:var(--text3);font-style:italic;padding:10px 2px}
   .rx-add-row{display:flex;gap:8px;margin-top:10px}
   .rx-add-row input{flex:1}
@@ -992,6 +1001,7 @@ if ('serviceWorker' in navigator) {
       <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
       <button class="btn btn-outline" id="ihomis-admission-btn" onclick="openIhomisFromAdmit()" title="Copy the History (CC, HPI, PMH, PSH, ROS, PE) and the Doctor's Order to iHOMIS one line at a time">📋 Notes → iHOMIS</button>
       <button class="btn btn-outline" onclick="openRxFromAdmit()" title="Print prescriptions (A6) for the ordered medicines and IV fluids">℞ Rx</button>
+      <button class="btn btn-outline" onclick="openReqFromAdmit()" title="Print Lab / Imaging request slips (A6) for the ticked labs">🧪 Lab/Imaging</button>
       <button class="btn btn-outline" id="print-admission-btn" onclick="printAdmissionPacket()" title="Print History & PE + Doctor's Order">🖨️ Print</button>
       <button class="btn btn-primary" onclick="savePatient()">Save Patient</button>
     </div>
@@ -1091,6 +1101,64 @@ if ('serviceWorker' in navigator) {
   </div>
 </div>
 
+<!-- Lab / Imaging request slips (A6) -->
+<div class="modal-overlay" id="req-modal" style="z-index:1002">
+  <div class="modal" style="max-width:780px">
+    <div class="modal-header">
+      <div class="modal-title" id="req-title">🧪 Lab / Imaging request</div>
+      <button class="modal-close" onclick="closeReqModal()">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <div class="form-group">
+          <label>Requesting Physician</label>
+          <select id="req-physician" onchange="reqPhysicianChanged()"></select>
+        </div>
+        <div class="form-group">
+          <label>Date</label>
+          <input type="date" id="req-date">
+        </div>
+        <div class="form-group">
+          <label>License No.</label>
+          <input type="text" id="req-license" placeholder="PRC License No." autocomplete="off">
+        </div>
+        <div class="form-group" id="req-source-row" style="display:none">
+          <label>Read labs from</label>
+          <select id="req-source-select" onchange="reqSourceChanged()"></select>
+        </div>
+        <div class="form-group full">
+          <label>Clinical impression / Diagnosis</label>
+          <textarea id="req-dx" rows="2" placeholder="Printed on the request"></textarea>
+        </div>
+      </div>
+      <div class="req-cols">
+        <div class="req-col">
+          <div class="req-col-head">🧪 Laboratory <span id="req-lab-count"></span></div>
+          <div id="req-lab-items"></div>
+          <input type="text" id="req-lab-remarks" placeholder="Lab remarks (e.g. fasting, STAT)">
+        </div>
+        <div class="req-col">
+          <div class="req-col-head">🩻 Imaging <span id="req-img-count"></span></div>
+          <div id="req-img-items"></div>
+          <input type="text" id="req-img-remarks" placeholder="Imaging remarks (e.g. portable, STAT)">
+        </div>
+      </div>
+      <div class="rx-add-row">
+        <input type="text" id="req-add" list="req-lab-list" placeholder="＋ Add a test or exam — it goes to Lab or Imaging automatically" onkeydown="if(event.key==='Enter'){event.preventDefault();reqAdd();}">
+        <button class="btn btn-outline" onclick="reqAdd()">Add</button>
+      </div>
+      <datalist id="req-lab-list"></datalist>
+      <div class="rx-hint" style="margin-top:10px">Lab and Imaging print on separate A6 slips, for their own departments. Something in the wrong column? Use <b>Imaging →</b> / <b>← Lab</b> to move it.</div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeReqModal()">Close</button>
+      <button class="btn btn-outline" id="req-print-both" onclick="printReq('both')">🖨️ Print both</button>
+      <button class="btn btn-primary" id="req-print-lab" onclick="printReq('lab')">🧪 Print Lab request</button>
+      <button class="btn btn-primary" id="req-print-img" onclick="printReq('img')">🩻 Print Imaging request</button>
+    </div>
+  </div>
+</div>
+
 <!-- Doctor's Order → iHOMIS line-by-line copy -->
 <div class="modal-overlay" id="ihomis-modal" style="z-index:1002">
   <div class="modal" style="max-width:640px">
@@ -1126,6 +1194,7 @@ if ('serviceWorker' in navigator) {
       <button class="btn btn-outline" onclick="copyAllHistory()">📋 Copy All</button>
       <button class="btn btn-outline" onclick="openIhomisFromHistory()" title="Copy the History (CC, HPI, PMH, PSH, ROS, PE) and the admitting Doctor's Order to iHOMIS one line at a time">📋 Notes → iHOMIS</button>
       <button class="btn btn-outline" onclick="openRxFromHistory()" title="Print prescriptions (A6) for the admitting orders">℞ Rx</button>
+      <button class="btn btn-outline" onclick="openReqFromHistory()" title="Print Lab / Imaging request slips (A6)">🧪 Lab/Imaging</button>
       <button class="btn btn-outline" onclick="printHistoryFromModal()" title="Print History &amp; PE">🖨️ Print</button>
       <button class="btn btn-primary" onclick="saveHistoryModal()">Save Changes</button>
     </div>
@@ -1557,6 +1626,7 @@ if ('serviceWorker' in navigator) {
       <button class="btn btn-outline" onclick="openHistoryModal(document.getElementById('rounds-id').value)">📜 History</button>
       <button class="btn btn-outline" onclick="roundsModalOrdersToIhomis()" title="Copy the New Orders and Plan to iHOMIS Course in the Wards, one line at a time">📋 Orders → iHOMIS</button>
       <button class="btn btn-outline" onclick="openRxFromRounds()" title="Print prescriptions (A6) for this round's new orders">℞ Rx</button>
+      <button class="btn btn-outline" onclick="openReqFromRounds()" title="Print Lab / Imaging request slips (A6) for this round's labs">🧪 Lab/Imaging</button>
       <button class="btn btn-primary" onclick="saveRoundsNotes()">Save Notes</button>
     </div>
   </div>
@@ -2630,6 +2700,7 @@ function renderRounds() {
           <button class="btn btn-outline btn-sm" onclick="openHistoryModal('${p.id}')">📜 History</button>
           <button class="btn btn-outline btn-sm" onclick="openRoundsModal('${p.id}')">➕ ${st==='pending'?'Edit':'Add'} Notes</button>
           <button class="btn btn-outline btn-sm" onclick="openRxFromCard('${p.id}', true)" title="Print prescriptions (A6)">℞ Rx</button>
+          <button class="btn btn-outline btn-sm" onclick="openReqFromCard('${p.id}', true)" title="Print Lab / Imaging request slips (A6)">🧪 Lab/Imaging</button>
           ${st==='pending'?`<button class="btn btn-green btn-sm" onclick="markCharted('${p.id}')">✓ Charted</button>`:''}
           <button class="btn btn-danger btn-sm" onclick="promptDischarge('${p.id}','${esc(p.name||'')}')">🚪 Discharge</button>
         </div>
@@ -4103,8 +4174,8 @@ function openRxModal(patient, text, sourceLabel, sources, pick) {
 }
 function closeRxModal() { document.getElementById('rx-modal').classList.remove('open'); }
 // every doctor on the staff roster (+ the Hospital Chief, + the patient's own physician if not on it)
-function fillRxPhysicians(selected) {
-  const sel = document.getElementById('rx-physician');
+function fillRxPhysicians(selected, selId = 'rx-physician') {
+  const sel = document.getElementById(selId);
   const names = [...STAFF_PHYSICIANS];
   [HOSPITAL_CHIEF, selected].forEach(n => { if (n && !names.some(x => licKey(x) === licKey(n))) names.push(n); });
   names.sort((a, b) => a.replace(/^dr\.?\s+/i, '').localeCompare(b.replace(/^dr\.?\s+/i, '')));
@@ -4340,6 +4411,186 @@ async function deleteCustomDrug(key) {
   delete customDrugs[key]; drugIndexCache = null;
   renderDrugDb(); rxFillDrugList();
   try { await db.ref('drugDb/' + key).remove(); } catch (e) { showToast('⚠️ Could not remove it from the shared list'); }
+}
+
+/* ===== LAB / IMAGING REQUEST SLIPS (A6) =====
+   Same idea as the Rx: read the ordered labs, split them into Laboratory and Imaging (they go to
+   different departments), tick what to send, print each on its own A6 request slip. */
+const REQ_IMAGING_EXTRA = /biophysical|\bbps\b|anomaly scan|nuchal|pelvic ultra|transvaginal|\btvs\b|\btvus\b|\butz\b|ultraso/i;
+function isImagingTest(name) {
+  return labCategoryOf(name) === 'Imaging' || REQ_IMAGING_EXTRA.test(String(name || ''));
+}
+let reqItems = [], reqPatient = null, reqSources = [];
+const REQ_PER_SLIP = { lab: 12, img: 6 };
+function reqReadItems(list) {
+  const seen = new Set();
+  reqItems = (list || []).map(n => String(n || '').trim()).filter(n => n && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()))
+    .map(n => ({ name: n, img: isImagingTest(n), on: true }));
+}
+function openReqModal(patient, sources, pick) {
+  reqPatient = patient;
+  reqSources = sources.length ? sources : [{ key: 'none', label: 'no labs on file — add them below', list: [] }];
+  const src = reqSources.find(x => x.key === pick) || reqSources[0];
+  const sel = document.getElementById('req-source-select');
+  sel.innerHTML = reqSources.map(x => `<option value="${x.key}">${esc(x.label)} (${x.list.length})</option>`).join('');
+  sel.value = src.key;
+  document.getElementById('req-source-row').style.display = reqSources.length > 1 ? '' : 'none';
+  reqReadItems(src.list);
+  document.getElementById('req-title').textContent = '🧪 Lab / Imaging request — ' + (patient.name || 'patient');
+  fillRxPhysicians(patient.physician || currentDoctorName || '', 'req-physician');
+  reqPhysicianChanged();
+  document.getElementById('req-date').value = localDateStr(Date.now());
+  document.getElementById('req-dx').value = (patient.dx || patient.admDx || '').trim();
+  document.getElementById('req-lab-remarks').value = '';
+  document.getElementById('req-img-remarks').value = '';
+  document.getElementById('req-add').value = '';
+  document.getElementById('req-lab-list').innerHTML = (commonLabsList.length ? commonLabsList : DEFAULT_COMMON_LABS).map(n => `<option value="${esc(n)}">`).join('');
+  renderReqItems();
+  document.getElementById('req-modal').classList.add('open');
+  scrollModalTop('req-modal');
+}
+function closeReqModal() { document.getElementById('req-modal').classList.remove('open'); }
+function reqSourceChanged() {
+  const src = reqSources.find(x => x.key === document.getElementById('req-source-select').value); if (!src) return;
+  reqReadItems(src.list); renderReqItems();
+}
+function reqPhysicianChanged() {
+  document.getElementById('req-license').value = licenseOf(document.getElementById('req-physician').value.trim());
+}
+function renderReqItems() {
+  ['lab', 'img'].forEach(kind => {
+    const list = reqItems.map((it, i) => ({ it, i })).filter(({ it }) => (kind === 'img') === it.img);
+    document.getElementById(`req-${kind}-items`).innerHTML = list.length ? list.map(({ it, i }) => `
+      <label class="req-item${it.on ? '' : ' rx-off'}">
+        <input type="checkbox" ${it.on ? 'checked' : ''} onchange="reqItems[${i}].on = this.checked; renderReqItems()">
+        <span>${esc(it.name)}</span>
+        <button type="button" class="req-move" onclick="event.preventDefault(); reqItems[${i}].img = !reqItems[${i}].img; renderReqItems()" title="Move to ${kind === 'img' ? 'Laboratory' : 'Imaging'}">${kind === 'img' ? '← Lab' : 'Imaging →'}</button>
+      </label>`).join('') : `<div class="rx-empty">None${kind === 'img' ? ' ordered' : ''}.</div>`;
+    const n = list.filter(({ it }) => it.on).length;
+    const btn = document.getElementById(`req-print-${kind}`);
+    btn.disabled = !n;
+    btn.textContent = (kind === 'lab' ? '🧪 Print Lab request' : '🩻 Print Imaging request') + (n ? ` (${n})` : '');
+    document.getElementById(`req-${kind}-count`).textContent = n ? `${n} ticked` : '';
+  });
+  document.getElementById('req-print-both').disabled = !reqItems.some(it => it.on && it.img) || !reqItems.some(it => it.on && !it.img);
+}
+function reqAdd() {
+  const el = document.getElementById('req-add');
+  const v = el.value.trim(); if (!v) return;
+  v.split(/,\s*/).map(x => x.trim()).filter(Boolean).forEach(n => {
+    if (!reqItems.some(it => it.name.toLowerCase() === n.toLowerCase())) reqItems.push({ name: n, img: isImagingTest(n), on: true });
+  });
+  el.value = '';
+  renderReqItems();
+}
+const REQ_PRINT_STYLE = RX_PRINT_STYLE + `
+  .req-title{text-align:center;font-size:10.5pt;font-weight:bold;letter-spacing:1.2pt;margin:5pt 0 2pt}
+  .req-block{margin-top:5pt;font-size:8pt}
+  .req-label{font-size:6.8pt;font-weight:bold;text-transform:uppercase;letter-spacing:.3pt;color:#555}
+  .req-dx{font-size:8.4pt;white-space:pre-line;min-height:10pt}
+  .req-cat{font-size:6.8pt;font-weight:bold;text-transform:uppercase;letter-spacing:.3pt;color:#555;margin:4pt 0 1pt}
+  .req-tests{margin:0;padding-left:0;list-style:none;font-size:8.8pt}
+  .req-tests li{margin:0 0 2.5pt;display:flex;gap:5pt}
+  .req-tests li::before{content:'☑';font-size:8pt}
+  .req-img li{font-size:9.6pt;font-weight:bold;margin-bottom:5pt}
+  .req-remarks{font-size:8pt;font-style:italic;margin-top:4pt}`;
+function buildReqSlipsHTML(kind, p, names, opts) {
+  const logoUrl = new URL('logo.png', location.href).href;
+  const per = REQ_PER_SLIP[kind];
+  // labs: grouped by section (Hematology, Blood Chemistry...) so the lab can split the work
+  if (kind === 'lab') names = [...names].sort((a, b) => {
+    const ca = LAB_CATEGORY_ORDER.indexOf(labCategoryOf(a)), cb = LAB_CATEGORY_ORDER.indexOf(labCategoryOf(b));
+    return ca !== cb ? ca - cb : labNameCompare(a, b);
+  });
+  const chunks = [];
+  for (let i = 0; i < names.length; i += per) chunks.push(names.slice(i, i + per));
+  const age = p.admitType === 'newborn' && !(+p.age) ? 'Newborn' : (p.age !== undefined && p.age !== '' ? `${p.age} ${ageUnitLabel(p)}`.trim() : '');
+  const ward = [wardMap[p.ward]?.label || p.ward, p.room].filter(Boolean).join(' / ');
+  const testsHTML = list => {
+    if (kind === 'img') return `<ul class="req-tests req-img">${list.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`;
+    let out = '', cat = null, open = false;
+    list.forEach(n => {
+      const c = labCategoryOf(n);
+      if (c !== cat) { if (open) out += '</ul>'; out += `<div class="req-cat">${esc(c)}</div><ul class="req-tests">`; cat = c; open = true; }
+      out += `<li>${esc(n)}</li>`;
+    });
+    return out + (open ? '</ul>' : '');
+  };
+  return chunks.map((list, ci) => `
+    <div class="rx-slip">
+      <div class="rx-head"><img src="${logoUrl}" alt="logo"><div>
+        <div class="rx-hosp">Congressman Lamberto L. Macias Memorial Hospital</div>
+        <div class="rx-addr">Poblacion III, Siaton, Negros Oriental</div></div></div>
+      <div class="req-title">${kind === 'lab' ? 'LABORATORY REQUEST' : 'IMAGING REQUEST'}</div>
+      <div class="rx-pt">
+        <div class="rx-pt-row"><div class="rx-wide"><span>Name:</span> <b>${esc(p.name || '')}</b></div><div><span>Date:</span> ${esc(fmtDate(opts.date))}</div></div>
+        <div class="rx-pt-row"><div><span>Age/Sex:</span> ${esc([age, (p.sex || '').charAt(0).toUpperCase()].filter(Boolean).join(', '))}</div><div class="rx-wide"><span>Ward/Bed:</span> ${esc(ward)}</div></div>
+      </div>
+      <div class="req-block"><div class="req-label">${kind === 'lab' ? 'Clinical impression' : 'Clinical history / impression'}</div><div class="req-dx">${esc(opts.dx || '')}</div></div>
+      <div class="req-block"><div class="req-label">${kind === 'lab' ? 'Tests requested' : 'Examination requested'}</div>${testsHTML(list)}</div>
+      ${opts.remarks ? `<div class="req-remarks">Remarks: ${esc(opts.remarks)}</div>` : ''}
+      <div class="rx-foot">
+        <div class="rx-page">${chunks.length > 1 ? `Page ${ci + 1} of ${chunks.length}` : ''}</div>
+        <div class="rx-doc"><div class="rx-doc-line"></div>
+          <div class="rx-doc-name">${esc(rxDoctorName(opts.physician))}</div>
+          <div class="rx-doc-lic">Requesting Physician<br>License No. ${opts.license ? esc(opts.license) : '__________'}</div>
+        </div>
+      </div>
+    </div>`).join('');
+}
+async function printReq(which) {
+  const physician = document.getElementById('req-physician').value.trim();
+  const license = document.getElementById('req-license').value.trim();
+  const base = { physician, license, date: document.getElementById('req-date').value || localDateStr(Date.now()),
+                 dx: document.getElementById('req-dx').value.trim() };
+  let html = '';
+  ['lab', 'img'].forEach(kind => {
+    if (which !== 'both' && which !== kind) return;
+    const names = reqItems.filter(it => it.on && it.img === (kind === 'img')).map(it => it.name);
+    if (names.length) html += buildReqSlipsHTML(kind, reqPatient || {}, names, { ...base, remarks: document.getElementById(`req-${kind}-remarks`).value.trim() });
+  });
+  if (!html) { showToast('⚠️ Tick at least one test to print'); return; }
+  openPrintWindow(html, `${which === 'img' ? 'Imaging' : which === 'lab' ? 'Laboratory' : 'Lab & Imaging'} request — ${reqPatient?.name || ''}`, REQ_PRINT_STYLE);
+  await saveLicense(physician, license);
+}
+
+/* ---- where the request button reads its labs from ---- */
+const reqList = v => Array.isArray(v) ? v.filter(Boolean) : parseLabsOrderedFallback(v);
+function openReqFromCard(id, fromRounds) {
+  const p = patients[id]; if (!p) return;
+  const sources = [];
+  const pending = reqList(p.labsPending?.length ? p.labsPending : p.labsOrdered);
+  const pendRound = p.round?.pending;
+  const roundNew = pendRound ? reqList(pendRound.labsPending || pendRound.labsOrdered).filter(n => !pending.includes(n)) : [];
+  if (roundNew.length) sources.push({ key: 'round', label: "labs ordered this round", list: roundNew });
+  if (pending.length) sources.push({ key: 'pending', label: 'labs still pending', list: pending });
+  const adm = reqList(p.admLabsOrdered);
+  if (adm.length) sources.push({ key: 'adm', label: 'the admitting labs (day 1)', list: adm });
+  openReqModal(p, sources, fromRounds ? 'round' : 'pending');
+}
+function openReqFromAdmit() {
+  const d = admitFormOrderData();
+  if (!d.name) { showToast('⚠️ Enter the patient name first'); return; }
+  const list = labsPickerTarget === 'f' && currentLabsPending.length ? [...currentLabsPending] : reqList(d.labsOrdered);
+  openReqModal({ ...d, dx: document.getElementById('f-dx').value.trim(), admDx: document.getElementById('f-admDx').value.trim() },
+    [{ key: 'form', label: 'the labs ticked on this form', list }], 'form');
+}
+function openReqFromHistory() {
+  const id = document.getElementById('history-id').value;
+  const { p } = findPatient(id); if (!p) return;
+  const adm = reqList(document.getElementById('hist-admLabsOrdered')?.value.trim() || p.admLabsOrdered);
+  const pending = reqList(p.labsPending?.length ? p.labsPending : p.labsOrdered);
+  const sources = [];
+  if (adm.length) sources.push({ key: 'adm', label: 'the admitting labs (day 1)', list: adm });
+  if (pending.length) sources.push({ key: 'pending', label: 'labs still pending', list: pending });
+  openReqModal(p, sources, 'adm');
+}
+function openReqFromRounds() {
+  const p = patients[document.getElementById('rounds-id').value]; if (!p) return;
+  const sources = [];
+  if (roundsNewLabs.length) sources.push({ key: 'round', label: 'labs ordered this round', list: [...roundsNewLabs] });
+  if (currentLabsPending.length) sources.push({ key: 'pending', label: 'all pending labs', list: [...currentLabsPending] });
+  openReqModal({ ...p, dx: document.getElementById('r-dx').value.trim() || p.dx }, sources, 'round');
 }
 
 /* ===== DOCTOR'S ORDER → iHOMIS (one box per line) =====
@@ -5099,6 +5350,7 @@ function renderPatients() {
           ${p.admitType==='parturient'?`<button class="btn btn-outline btn-sm" style="color:var(--pedia-c);border-color:#0a3050" onclick="openAdmitNewbornModal('${p.id}')" title="Admit this mother's newborn — the form comes pre-filled from her record">👶 Admit Newborn</button>`:''}
           <button class="btn btn-outline btn-sm${noHistory?' history-btn-warn':''}" onclick="openHistoryModal('${p.id}')">📜 History${noHistory?' ⚠':''}</button>
           <button class="btn btn-outline btn-sm" onclick="openRxFromCard('${p.id}')" title="Print prescriptions (A6)">℞ Rx</button>
+          <button class="btn btn-outline btn-sm" onclick="openReqFromCard('${p.id}')" title="Print Lab / Imaging request slips (A6)">🧪 Lab/Imaging</button>
           <button class="btn btn-outline btn-sm" onclick="openAbstractPrompt('${p.id}')">🖨️ Abstract</button>
           <button class="btn btn-outline btn-sm" onclick="openMedCertPrompt('${p.id}')">📄 Med Cert</button>
           <button class="btn btn-outline btn-sm" onclick="openReferPrompt('${p.id}')">🔁 Refer</button>
