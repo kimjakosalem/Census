@@ -318,7 +318,13 @@ if ('serviceWorker' in navigator) {
   input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,126,248,.18);background:var(--surface3)}
   select option{background:var(--surface2)}
   textarea{resize:vertical;min-height:68px;line-height:1.5}
-  .modal-footer{display:flex;gap:10px;padding:14px 24px;border-top:1px solid var(--border);justify-content:flex-end;background:var(--bg2);border-radius:0 0 14px 14px}
+  .modal-footer{display:flex;gap:10px;padding:14px 24px;border-top:1px solid var(--border);justify-content:flex-end;flex-wrap:wrap;background:var(--bg2);border-radius:0 0 14px 14px}
+  /* many buttons: wrap onto a second row instead of spilling past the left edge */
+  .modal-footer .btn{white-space:nowrap}
+  .modal-footer.two-row{flex-wrap:wrap;row-gap:10px}
+  .footer-tools{flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;padding-bottom:10px;border-bottom:1px dashed var(--border)}
+  .footer-tools .btn{padding:7px 12px;font-size:13px}
+  .footer-cancel{margin-right:auto}
 
   .confirm-modal{background:var(--surface);border:1px solid var(--border);border-radius:14px;width:100%;max-width:420px;padding:28px;box-shadow:0 24px 64px rgba(0,0,0,.6);text-align:center}
   .confirm-icon{width:56px;height:56px;background:var(--danger-bg);border-radius:50%;display:flex;align-items:center;justify-content:center;margin:0 auto 16px;font-size:24px;border:1px solid #5a2222}
@@ -997,12 +1003,14 @@ if ('serviceWorker' in navigator) {
         </div>
       </div>
     </div>
-    <div class="modal-footer">
-      <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+    <div class="modal-footer two-row">
+      <div class="footer-tools">
       <button class="btn btn-outline" id="ihomis-admission-btn" onclick="openIhomisFromAdmit()" title="Copy the History (CC, HPI, PMH, PSH, ROS, PE) and the Doctor's Order to iHOMIS one line at a time">📋 Notes → iHOMIS</button>
       <button class="btn btn-outline" onclick="openRxFromAdmit()" title="Print prescriptions (A6) for the ordered medicines and IV fluids">℞ Rx</button>
       <button class="btn btn-outline" onclick="openReqFromAdmit()" title="Print Lab / Imaging request slips (A6) for the ticked labs">🧪 Lab/Imaging</button>
       <button class="btn btn-outline" id="print-admission-btn" onclick="printAdmissionPacket()" title="Print History & PE + Doctor's Order">🖨️ Print</button>
+      </div>
+      <button class="btn btn-outline footer-cancel" onclick="closeModal()">Cancel</button>
       <button class="btn btn-primary" onclick="savePatient()">Save Patient</button>
     </div>
   </div>
@@ -1169,7 +1177,7 @@ if ('serviceWorker' in navigator) {
     <div class="modal-body">
       <div style="font-size:12.5px;color:var(--text3);margin-bottom:12px;line-height:1.5">
         Press <b>Copy next</b>, paste into an iHOMIS box, come back and press it again. Or click any line to copy just that one.
-        Each line fits one iHOMIS box (max 255 characters — longer lines are split into parts for you).
+        History boxes (CC to PE) go in whole, however long. Each order line fits one iHOMIS box (max 255 characters — longer lines are split into parts for you).
       </div>
       <div id="ihomis-lines"></div>
     </div>
@@ -1189,13 +1197,15 @@ if ('serviceWorker' in navigator) {
       <button class="modal-close" onclick="closeHistoryModal()">×</button>
     </div>
     <div class="modal-body" id="history-modal-body"></div>
-    <div class="modal-footer">
-      <button class="btn btn-outline" onclick="closeHistoryModal()">Close</button>
+    <div class="modal-footer two-row">
+      <div class="footer-tools">
       <button class="btn btn-outline" onclick="copyAllHistory()">📋 Copy All</button>
       <button class="btn btn-outline" onclick="openIhomisFromHistory()" title="Copy the History (CC, HPI, PMH, PSH, ROS, PE) and the admitting Doctor's Order to iHOMIS one line at a time">📋 Notes → iHOMIS</button>
       <button class="btn btn-outline" onclick="openRxFromHistory()" title="Print prescriptions (A6) for the admitting orders">℞ Rx</button>
       <button class="btn btn-outline" onclick="openReqFromHistory()" title="Print Lab / Imaging request slips (A6)">🧪 Lab/Imaging</button>
       <button class="btn btn-outline" onclick="printHistoryFromModal()" title="Print History &amp; PE">🖨️ Print</button>
+      </div>
+      <button class="btn btn-outline footer-cancel" onclick="closeHistoryModal()">Close</button>
       <button class="btn btn-primary" onclick="saveHistoryModal()">Save Changes</button>
     </div>
   </div>
@@ -1621,12 +1631,14 @@ if ('serviceWorker' in navigator) {
         </div>
       </div>
     </div>
-    <div class="modal-footer">
-      <button class="btn btn-outline" onclick="closeRoundsModal()">Cancel</button>
+    <div class="modal-footer two-row">
+      <div class="footer-tools">
       <button class="btn btn-outline" onclick="openHistoryModal(document.getElementById('rounds-id').value)">📜 History</button>
       <button class="btn btn-outline" onclick="roundsModalOrdersToIhomis()" title="Copy the New Orders and Plan to iHOMIS Course in the Wards, one line at a time">📋 Orders → iHOMIS</button>
       <button class="btn btn-outline" onclick="openRxFromRounds()" title="Print prescriptions (A6) for this round's new orders">℞ Rx</button>
       <button class="btn btn-outline" onclick="openReqFromRounds()" title="Print Lab / Imaging request slips (A6) for this round's labs">🧪 Lab/Imaging</button>
+      </div>
+      <button class="btn btn-outline footer-cancel" onclick="closeRoundsModal()">Cancel</button>
       <button class="btn btn-primary" onclick="saveRoundsNotes()">Save Notes</button>
     </div>
   </div>
@@ -2771,11 +2783,11 @@ function copySoap(id) {
       .catch(() => fallbackCopy(text));
   } else { fallbackCopy(text); }
 }
-function fallbackCopy(text, msg) {
+function fallbackCopy(text, msg, ms) {
   const ta = document.createElement('textarea');
   ta.value = text; ta.style.position='fixed'; ta.style.opacity='0';
   document.body.appendChild(ta); ta.select();
-  try { document.execCommand('copy'); showToast(msg || '📋 SOAP note copied — paste into iHOMIS'); }
+  try { document.execCommand('copy'); showToast(msg || '📋 SOAP note copied — paste into iHOMIS', ms); }
   catch(e) { showToast('Copy failed — please copy manually'); }
   document.body.removeChild(ta);
 }
@@ -4617,11 +4629,12 @@ function splitForIhomis(line, max = IHOMIS_MAX) {
 }
 
 // any block of text → one iHOMIS box per line (lines over 255 characters split into parts)
-function textToIhomisLines(text, sec = '') {
+// max = Infinity for boxes with no length limit (the History fields: CC, HPI, PMH, PSH, ROS, PE)
+function textToIhomisLines(text, sec = '', max = IHOMIS_MAX) {
   const out = [];
   String(text || '').split('\n').map(x => x.trim()).filter(Boolean).forEach(line => {
-    const parts = splitForIhomis(line);
-    parts.forEach((t, i) => out.push({ text: t, part: parts.length > 1 ? `part ${i+1}/${parts.length}` : '', sec }));
+    const parts = max === Infinity ? [line] : splitForIhomis(line, max);
+    parts.forEach((t, i) => out.push({ text: t, part: parts.length > 1 ? `part ${i+1}/${parts.length}` : '', sec, max }));
   });
   return out;
 }
@@ -4640,7 +4653,7 @@ function historyIhomisLines(h) {
   IHOMIS_HIST_FIELDS.forEach(([k, lbl]) => {
     const v = String(h[k] || '').trim(); if (!v) return;
     const text = expandMeds(`${lbl}: ${k === 'pe' ? v : joinFieldLines(v)}`);
-    out.push(...textToIhomisLines(k === 'pe' ? text : text.replace(/\n/g, ' '), 'History'));
+    out.push(...textToIhomisLines(k === 'pe' ? text : text.replace(/\n/g, ' '), 'History', Infinity));
   });
   return out;
 }
@@ -4711,7 +4724,7 @@ function renderIhomisLines(justIdx) {
     return sec + `<div class="ih-line${cls}" onclick="ihomisCopyAt(${i})" title="Click to copy this line">
       <div class="ih-num">${num}</div>
       <div class="ih-text">${esc(l.text)}</div>
-      <div class="ih-meta">${l.part ? esc(l.part) + '<br>' : ''}${l.text.length}/${IHOMIS_MAX}</div>
+      <div class="ih-meta">${l.part ? esc(l.part) + '<br>' : ''}${l.max === Infinity ? '' : `${l.text.length}/${l.max || IHOMIS_MAX}`}</div>
     </div>`;
   }).join('');
   const btn = document.getElementById('ihomis-next-btn');
@@ -4726,8 +4739,8 @@ function ihomisCopyAt(i) {
   const l = ihomisLines[i]; if (!l) return;
   const msg = `📋 Line ${i + 1} of ${ihomisLines.length} copied — paste into iHOMIS`;
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(l.text).then(() => showToast(msg)).catch(() => fallbackCopy(l.text, msg));
-  } else { fallbackCopy(l.text, msg); }
+    navigator.clipboard.writeText(l.text).then(() => showToast(msg, 1000)).catch(() => fallbackCopy(l.text, msg, 1000));
+  } else { fallbackCopy(l.text, msg, 1000); }
   ihomisDone.add(i);
   // next = first line after this one not yet copied
   let n = i + 1; while (n < ihomisLines.length && ihomisDone.has(n)) n++;
@@ -6151,10 +6164,12 @@ function copyReferralPreview() {
   } else { fallbackCopy(text, msg); }
 }
 
-function showToast(msg) {
+let toastTimer = null;
+function showToast(msg, ms = 3000) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 3000);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 </script>
 </body>
