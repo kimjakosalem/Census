@@ -260,7 +260,10 @@ if ('serviceWorker' in navigator) {
   .req-col-head span{font-weight:500;text-transform:none;letter-spacing:0;color:var(--text3)}
   .req-item{display:flex;align-items:center;gap:8px;font-size:13px;padding:4px 2px;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:400;color:var(--text);margin:0}
   .req-item span{flex:1}
-  .req-move{font-size:10px;padding:1px 6px;border:1px solid var(--border);background:var(--bg2);color:var(--text3);border-radius:4px;cursor:pointer;white-space:nowrap}
+  .req-move{font-size:11px;padding:2px 4px;border:1px solid var(--border);background:var(--bg2);color:var(--text3);border-radius:4px;cursor:pointer;max-width:120px;width:auto}
+  .req-sec{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#4f7ef8;margin-top:6px;display:flex;justify-content:space-between}
+  .req-sec:first-child{margin-top:0}
+  .req-sec span{font-weight:500;text-transform:none;letter-spacing:0;color:var(--text3)}
   .rx-empty{font-size:12.5px;color:var(--text3);font-style:italic;padding:10px 2px}
   .rx-add-row{display:flex;gap:8px;margin-top:10px}
   .rx-add-row input{flex:1}
@@ -1011,7 +1014,7 @@ if ('serviceWorker' in navigator) {
       <button class="btn btn-outline" id="print-admission-btn" onclick="printAdmissionPacket()" title="Print History & PE + Doctor's Order">🖨️ Print</button>
       </div>
       <button class="btn btn-outline footer-cancel" onclick="closeModal()">Cancel</button>
-      <button class="btn btn-primary" onclick="savePatient()">Save Patient</button>
+      <button class="btn btn-primary" id="save-patient-btn" onclick="savePatient()">Save Patient</button>
     </div>
   </div>
 </div>
@@ -1156,13 +1159,13 @@ if ('serviceWorker' in navigator) {
         <button class="btn btn-outline" onclick="reqAdd()">Add</button>
       </div>
       <datalist id="req-lab-list"></datalist>
-      <div class="rx-hint" style="margin-top:10px">Lab and Imaging print on separate A6 slips, for their own departments. Something in the wrong column? Use <b>Imaging →</b> / <b>← Lab</b> to move it.</div>
+      <div class="rx-hint" style="margin-top:10px">Every section prints on its <b>own A6 slip</b> (Hematology, Urinalysis, Stool Exam, Serology, Imaging…) with blanks for the lab's preliminary result. A test on the wrong slip? Change its section in the dropdown beside it.</div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeReqModal()">Close</button>
-      <button class="btn btn-outline" id="req-print-both" onclick="printReq('both')">🖨️ Print both</button>
-      <button class="btn btn-primary" id="req-print-lab" onclick="printReq('lab')">🧪 Print Lab request</button>
-      <button class="btn btn-primary" id="req-print-img" onclick="printReq('img')">🩻 Print Imaging request</button>
+      <button class="btn btn-outline" id="req-print-lab" onclick="printReq('lab')">🧪 Lab only</button>
+      <button class="btn btn-outline" id="req-print-img" onclick="printReq('img')">🩻 Imaging only</button>
+      <button class="btn btn-primary" id="req-print-both" onclick="printReq('both')">🖨️ Print all</button>
     </div>
   </div>
 </div>
@@ -1929,23 +1932,26 @@ let mghOnly = false, roundsPriorityOnly = false, roundsMghOnly = false;
 const DEFAULT_COMMON_LABS = [
   'CBC','Urinalysis','Fecalysis','Blood Typing','FBS','RBS','HbA1c','BUN','Creatinine',
   'Sodium','Potassium','SGPT (ALT)','SGOT (AST)','Lipid Profile','Uric Acid',
-  'HBsAg','Anti-HCV','Chest X-ray','12-L ECG','2D Echo with Doppler',
+  'HBsAg','Anti-HCV','Chest X-ray PA','12-Lead ECG','2D Echo with Doppler',
   'Whole Abdomen Ultrasound','KUB Ultrasound','Pelvic Ultrasound','Pregnancy Test (UPT)',
   'Dengue NS1 Antigen','Dengue IgG/IgM','COVID-19 Antigen Test',
   'Blood Culture and Sensitivity','Urine Culture and Sensitivity',
   'Sputum GeneXpert','Sputum AFB','PT (Prothrombin Time)','PTT (Partial Thromboplastin Time)',
-  'Troponin I','CT Scan Cranial','Crossmatching'
+  'Troponin I','CT scan, cranial','Crossmatching'
 ];
 // Groups the picker into sections instead of one long alphabetical strip. Any lab not listed
 // here (including staff-added ones) falls into "Other" rather than being hidden.
 const LAB_CATEGORIES = {
-  'Hematology': ['CBC','Blood Typing','Crossmatching','PT (Prothrombin Time)','PTT (Partial Thromboplastin Time)'],
-  'Blood Chemistry': ['FBS','RBS','HbA1c','BUN','Creatinine','Sodium','Potassium','SGPT (ALT)','SGOT (AST)','Lipid Profile','Uric Acid','Troponin I'],
-  'Serology / Immunology': ['HBsAg','Anti-HCV','Dengue NS1 Antigen','Dengue IgG/IgM','COVID-19 Antigen Test','Pregnancy Test (UPT)'],
-  'Microbiology': ['Blood Culture and Sensitivity','Urine Culture and Sensitivity','Sputum GeneXpert','Sputum AFB'],
-  'Urinalysis / Fecalysis': ['Urinalysis','Fecalysis'],
-  'Imaging': ['Chest X-ray','12-L ECG','2D Echo with Doppler','Whole Abdomen Ultrasound','KUB Ultrasound','Pelvic Ultrasound','CT Scan Cranial'],
-  'OB / Newborn': ['Newborn Screening','Newborn Hearing Screening','Cord Blood Typing','Bilirubin (Total/Direct)','75g OGTT','Group B Strep Screening','Congenital Anomaly Scan','Biophysical Profile (BPS)'],
+  'Hematology': ['CBC','PT (Prothrombin Time)','PTT (Partial Thromboplastin Time)','Clotting Time','Bleeding Time','ESR','Peripheral Blood Smear','Reticulocyte Count'],
+  'Blood Bank': ['Blood Typing','Crossmatching','Cord Blood Typing'],
+  'Blood Chemistry': ['FBS','RBS','HbA1c','BUN','Creatinine','Sodium','Potassium','SGPT (ALT)','SGOT (AST)','Lipid Profile','Uric Acid','Troponin I','Bilirubin (Total/Direct)','75g OGTT','CBG'],
+  'Urinalysis': ['Urinalysis','Pregnancy Test (UPT)'],
+  'Stool Exam': ['Fecalysis','FOBT'],
+  'Serology / Immunology': ['HBsAg','Anti-HCV','HIV','VDRL','Typhidot','Dengue NS1 Antigen','Dengue IgG/IgM','COVID-19 Antigen Test'],
+  'Microbiology': ['Blood Culture and Sensitivity','Urine Culture and Sensitivity','Sputum GeneXpert','Sputum AFB','Group B Strep Screening'],
+  'Newborn Screening': ['Newborn Screening','Newborn Hearing Screening'],
+  'ECG / 2D Echo': ['12-Lead ECG','2D Echo with Doppler'],
+  'Imaging': ['Chest X-ray PA','Whole Abdomen Ultrasound','KUB Ultrasound','Pelvic Ultrasound','CT scan, cranial','Congenital Anomaly Scan','Biophysical Profile (BPS)','Babygram'],
 };
 const LAB_CATEGORY_ORDER = Object.keys(LAB_CATEGORIES).concat('Other');
 const labCategoryLookup = {};
@@ -1957,13 +1963,16 @@ Object.entries(LAB_CATEGORIES).forEach(([cat, names]) => names.forEach(n => labC
 // real category. First match wins, so the order below is deliberate: the narrow rules (newborn,
 // culture) come before the broad ones (blood typing, urine) that would otherwise swallow them.
 const LAB_CATEGORY_RULES = [
-  ['OB / Newborn',          /newborn|\bnbs\b|ballard|cord blood|fetal|biophysical|\bbps\b|anomaly scan|group b strep|obstetric|nuchal/],
-  ['Microbiology',          /culture|sensitivity|\bc\s*\/?\s*s\b|gram stain|\bkoh\b|\bafb\b|genexpert|gene xpert|acid[- ]fast|fungal|\btb\b dna|mycobact/],
-  ['Imaging',               /ultraso|\butz\b|\buts\b|x-?ray|radiograph|\bct\b|ct-?scan|\bmri\b|\becg\b|\bekg\b|echo|doppler|mammogra|fluorosc|\bscan\b|imaging|\bxr\b|\bapl\b|chest\s*(ap|pa|lat)|\bkub\b(?!.*urin)/],
-  ['Hematology',            /\bcbc\b|complete blood count|bleeding time|clotting time|platelet|blood typing|crossmatch|cross-?match|coagulat|prothrombin|\bpt\b|\bptt\b|\baptt\b|\binr\b|\besr\b|reticulocyt|blood smear|h[ae]moglobin|h[ae]matocrit|coombs|g6pd|sickling/],
-  ['Serology / Immunology', /hbsag|hepatitis|anti-?hcv|\bhcv\b|\bhbv\b|\bhiv\b|dengue|covid|antigen|antibod|\big[gme]\b|\brpr\b|\bvdrl\b|syphilis|\bana\b|rheumatoid|\bra\b factor|\baso\b|widal|typhidot|leptospira|serolog|pregnancy test|\bupt\b|\bhcg\b|allergy|immunoglob/],
-  ['Urinalysis / Fecalysis',/urinalysis|\burine\b|fecalysis|\bstool\b|\bfobt\b|occult blood|\bova\b|parasit/],
-  ['Blood Chemistry',       /\bfbs\b|\brbs\b|hba1c|\bbun\b|creatinin|sodium|potassium|chloride|calcium|magnesium|phosphor|sgpt|\balt\b|sgot|\bast\b|lipid|cholesterol|triglycerid|uric acid|albumin|total protein|bilirubin|alkaline phosphat|amylase|lipase|troponin|ck-?mb|\bcpk\b|\bldh\b|ferritin|\biron\b|\btibc\b|\btsh\b|\bft\s*[34]\b|\bt[34]\b|thyroid|ogtt|glucose|electrolyte|\babg\b|procalcitonin|\bcrp\b|d-?dimer|\bbnp\b|\bpsa\b|\bhdl\b|\bldl\b|\bgfr\b|blood chem|blood sugar|\bcbg\b|\bhgt\b|\brbg\b/],
+  ['Newborn Screening',     /newborn|\bnbs\b|hearing screen|\boae\b/],
+  ['Microbiology',          /culture|sensitivity|\bc\s*\/?\s*s\b|gram stain|\bkoh\b|\bafb\b|genexpert|gene xpert|acid[- ]fast|fungal|\btb\b dna|mycobact|group b strep/],
+  ['ECG / 2D Echo',         /\becg\b|\bekg\b|electrocardio|2d[- ]?echo|echocardio|\becho\b/],
+  ['Imaging',               /ultraso|\butz\b|\buts\b|x-?ray|radiograph|babygram|\bcxr\b|\bct\b|ct-?scan|\bmri\b|doppler|mammogra|fluorosc|\bscan\b|imaging|\bxr\b|\bapl\b|chest\s*(ap|pa|lat)|\bkub\b(?!.*urin)|biophysical|\bbps\b|nuchal|transvaginal|\btvs\b/],
+  ['Blood Bank',            /blood typ|cord blood|crossmatch|cross-?match|coombs|\babo\b/],
+  ['Hematology',            /\bcbc\b|complete blood count|bleeding time|clotting time|platelet|coagulat|prothrombin|\bpt\b|\bptt\b|\baptt\b|\binr\b|\besr\b|reticulocyt|blood smear|h[ae]moglobin|h[ae]matocrit|g6pd|sickling/],
+  ['Stool Exam',            /fecalysis|\bstool\b|\bfobt\b|occult blood|\bova\b|parasit/],
+  ['Urinalysis',            /urinalysis|\burine\b|\bua\b|pregnancy test|\bupt\b/],
+  ['Serology / Immunology', /hbsag|hepatitis|anti-?hcv|\bhcv\b|\bhbv\b|\bhiv\b|dengue|covid|antigen|antibod|\big[gme]\b|\brpr\b|\bvdrl\b|syphilis|\bana\b|rheumatoid|\bra\b factor|\baso\b|widal|typhidot|leptospira|serolog|\bhcg\b|allergy|immunoglob/],
+  ['Blood Chemistry',       /\bfbs\b|\brbs\b|hba1c|\bbun\b|creatinin|sodium|potassium|chloride|calcium|magnesium|phosphor|sgpt|\balt\b|sgot|\bast\b|lipid|cholesterol|triglycerid|uric acid|albumin|total protein|bilirubin|alkaline phosphat|amylase|lipase|troponin|ck-?mb|\bcpk\b|\bldh\b|ferritin|\biron\b|\btibc\b|\btsh\b|\bft\s*[34]\b|\bt[34]\b|thyroid|ogtt|glucose|electrolyte|\babg\b|procalcitonin|\bcrp\b|d-?dimer|\bbnp\b|\bpsa\b|\bhdl\b|\bldl\b|\bgfr\b|\bna\s*[,/+&]\s*k\b|blood chem|blood sugar|\bcbg\b|\bhgt\b|\brbg\b/],
 ];
 const labCategoryMemo = {};
 function labCategoryOf(name) {
@@ -2711,6 +2720,7 @@ function renderRounds() {
         <div class="card-actions">
           <button class="btn btn-outline btn-sm" onclick="openHistoryModal('${p.id}')">📜 History</button>
           <button class="btn btn-outline btn-sm" onclick="openRoundsModal('${p.id}')">➕ ${st==='pending'?'Edit':'Add'} Notes</button>
+          ${p.admitType==='parturient'?`<button class="btn btn-outline btn-sm" style="color:var(--pedia-c);border-color:#0a3050" onclick="openAdmitNewbornModal('${p.id}')" title="Admit this mother's newborn — the form comes pre-filled from her record">👶 Admit Newborn</button>`:''}
           <button class="btn btn-outline btn-sm" onclick="openRxFromCard('${p.id}', true)" title="Print prescriptions (A6)">℞ Rx</button>
           <button class="btn btn-outline btn-sm" onclick="openReqFromCard('${p.id}', true)" title="Print Lab / Imaging request slips (A6)">🧪 Lab/Imaging</button>
           ${st==='pending'?`<button class="btn btn-green btn-sm" onclick="markCharted('${p.id}')">✓ Charted</button>`:''}
@@ -4426,18 +4436,24 @@ async function deleteCustomDrug(key) {
 }
 
 /* ===== LAB / IMAGING REQUEST SLIPS (A6) =====
-   Same idea as the Rx: read the ordered labs, split them into Laboratory and Imaging (they go to
-   different departments), tick what to send, print each on its own A6 request slip. */
-const REQ_IMAGING_EXTRA = /biophysical|\bbps\b|anomaly scan|nuchal|pelvic ultra|transvaginal|\btvs\b|\btvus\b|\butz\b|ultraso/i;
-function isImagingTest(name) {
-  return labCategoryOf(name) === 'Imaging' || REQ_IMAGING_EXTRA.test(String(name || ''));
-}
+   Same idea as the Rx: read the ordered labs, tick what to send, print. DOH has the lab write the
+   PRELIMINARY result by hand on the request itself before the official result is printed, so each
+   section (Hematology, Urinalysis, Stool Exam, Serology, Imaging…) gets its OWN slip, with a
+   blank after every test and ruled lines for the preliminary result. */
 let reqItems = [], reqPatient = null, reqSources = [];
-const REQ_PER_SLIP = { lab: 12, img: 6 };
+const REQ_PER_SLIP = 8, REQ_PER_SLIP_IMG = 4;
+const reqIsImg = cat => cat === 'Imaging';
+function isImagingTest(name) { return reqIsImg(labCategoryOf(name)); }
+// the heading printed on each section's slip
+function reqSlipTitle(cat) {
+  return ({ 'Imaging': 'IMAGING REQUEST', 'Other': 'LABORATORY REQUEST', 'ECG / 2D Echo': 'ECG / 2D ECHO REQUEST',
+            'Serology / Immunology': 'SEROLOGY REQUEST', 'Newborn Screening': 'NEWBORN SCREENING REQUEST' })[cat]
+    || cat.toUpperCase() + ' REQUEST';
+}
 function reqReadItems(list) {
   const seen = new Set();
   reqItems = (list || []).map(n => String(n || '').trim()).filter(n => n && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()))
-    .map(n => ({ name: n, img: isImagingTest(n), on: true }));
+    .map(n => ({ name: n, cat: labCategoryOf(n), on: true }));
 }
 function openReqModal(patient, sources, pick) {
   reqPatient = patient;
@@ -4469,85 +4485,96 @@ function reqSourceChanged() {
 function reqPhysicianChanged() {
   document.getElementById('req-license').value = licenseOf(document.getElementById('req-physician').value.trim());
 }
+// the sections in print order, each with its ticked tests
+function reqGroups(onlyOn) {
+  const g = {};
+  reqItems.forEach((it, i) => { if (!onlyOn || it.on) (g[it.cat] = g[it.cat] || []).push({ it, i }); });
+  return LAB_CATEGORY_ORDER.filter(c => g[c]).map(c => ({ cat: c, items: g[c] }));
+}
+function reqSlipCount(groups) {
+  return groups.reduce((n, g) => n + Math.ceil(g.items.length / (reqIsImg(g.cat) ? REQ_PER_SLIP_IMG : REQ_PER_SLIP)), 0);
+}
 function renderReqItems() {
+  const catOpts = sel => LAB_CATEGORY_ORDER.map(c => `<option value="${esc(c)}"${c === sel ? ' selected' : ''}>${esc(c)}</option>`).join('');
   ['lab', 'img'].forEach(kind => {
-    const list = reqItems.map((it, i) => ({ it, i })).filter(({ it }) => (kind === 'img') === it.img);
-    document.getElementById(`req-${kind}-items`).innerHTML = list.length ? list.map(({ it, i }) => `
-      <label class="req-item${it.on ? '' : ' rx-off'}">
+    const groups = reqGroups(false).filter(g => (kind === 'img') === reqIsImg(g.cat));
+    document.getElementById(`req-${kind}-items`).innerHTML = groups.length ? groups.map(g => `
+      ${kind === 'lab' ? `<div class="req-sec">${esc(g.cat)}<span>own slip</span></div>` : ''}
+      ${g.items.map(({ it, i }) => `
+      <div class="req-item${it.on ? '' : ' rx-off'}">
         <input type="checkbox" ${it.on ? 'checked' : ''} onchange="reqItems[${i}].on = this.checked; renderReqItems()">
         <span>${esc(it.name)}</span>
-        <button type="button" class="req-move" onclick="event.preventDefault(); reqItems[${i}].img = !reqItems[${i}].img; renderReqItems()" title="Move to ${kind === 'img' ? 'Laboratory' : 'Imaging'}">${kind === 'img' ? '← Lab' : 'Imaging →'}</button>
-      </label>`).join('') : `<div class="rx-empty">None${kind === 'img' ? ' ordered' : ''}.</div>`;
-    const n = list.filter(({ it }) => it.on).length;
-    const btn = document.getElementById(`req-print-${kind}`);
-    btn.disabled = !n;
-    btn.textContent = (kind === 'lab' ? '🧪 Print Lab request' : '🩻 Print Imaging request') + (n ? ` (${n})` : '');
+        <select class="req-move" onchange="reqItems[${i}].cat = this.value; renderReqItems()" title="Print this test on another section's slip">${catOpts(it.cat)}</select>
+      </div>`).join('')}`).join('') : `<div class="rx-empty">None ordered.</div>`;
+    const n = groups.reduce((a, g) => a + g.items.filter(({ it }) => it.on).length, 0);
     document.getElementById(`req-${kind}-count`).textContent = n ? `${n} ticked` : '';
   });
-  document.getElementById('req-print-both').disabled = !reqItems.some(it => it.on && it.img) || !reqItems.some(it => it.on && !it.img);
+  const on = reqGroups(true);
+  const lab = on.filter(g => !reqIsImg(g.cat)), img = on.filter(g => reqIsImg(g.cat));
+  const label = (txt, gs) => txt + (gs.length ? ` (${reqSlipCount(gs)} slip${reqSlipCount(gs) > 1 ? 's' : ''})` : '');
+  const set = (id, txt, gs) => { const b = document.getElementById(id); b.disabled = !gs.length; b.textContent = label(txt, gs); };
+  set('req-print-both', '🖨️ Print all', on);
+  set('req-print-lab', '🧪 Lab only', lab);
+  set('req-print-img', '🩻 Imaging only', img);
 }
 function reqAdd() {
   const el = document.getElementById('req-add');
   const v = el.value.trim(); if (!v) return;
   v.split(/,\s*/).map(x => x.trim()).filter(Boolean).forEach(n => {
-    if (!reqItems.some(it => it.name.toLowerCase() === n.toLowerCase())) reqItems.push({ name: n, img: isImagingTest(n), on: true });
+    if (!reqItems.some(it => it.name.toLowerCase() === n.toLowerCase())) reqItems.push({ name: n, cat: labCategoryOf(n), on: true });
   });
   el.value = '';
   renderReqItems();
 }
 const REQ_PRINT_STYLE = RX_PRINT_STYLE + `
-  .req-title{text-align:center;font-size:10.5pt;font-weight:bold;letter-spacing:1.2pt;margin:5pt 0 2pt}
-  .req-block{margin-top:5pt;font-size:8pt}
+  .req-title{text-align:center;font-size:10.5pt;font-weight:bold;letter-spacing:1pt;margin:5pt 0 2pt}
+  .req-block{margin-top:4pt;font-size:8pt}
   .req-label{font-size:6.8pt;font-weight:bold;text-transform:uppercase;letter-spacing:.3pt;color:#555}
-  .req-dx{font-size:8.4pt;white-space:pre-line;min-height:10pt}
-  .req-cat{font-size:6.8pt;font-weight:bold;text-transform:uppercase;letter-spacing:.3pt;color:#555;margin:4pt 0 1pt}
-  .req-tests{margin:0;padding-left:0;list-style:none;font-size:8.8pt}
-  .req-tests li{margin:0 0 2.5pt;display:flex;gap:5pt}
-  .req-tests li::before{content:'☑';font-size:8pt}
-  .req-img li{font-size:9.6pt;font-weight:bold;margin-bottom:5pt}
-  .req-remarks{font-size:8pt;font-style:italic;margin-top:4pt}`;
-function buildReqSlipsHTML(kind, p, names, opts) {
+  .req-dx{font-size:8.2pt;white-space:pre-line;min-height:10pt;max-height:30pt;overflow:hidden}
+  .req-tests{margin:2pt 0 0;padding:0;list-style:none;font-size:8.8pt}
+  .req-tests li{display:flex;align-items:flex-end;gap:4pt;margin:0 0 4pt}
+  .req-tests .req-name{white-space:nowrap;max-width:62%;overflow:hidden;text-overflow:ellipsis}
+  .req-tests .req-name::before{content:'☐ ';font-size:8pt}
+  .req-tests .req-res{flex:1;border-bottom:.5pt solid #555;height:9pt}
+  .req-img li .req-name{font-weight:bold;font-size:9.4pt;max-width:100%;white-space:normal}
+  .req-remarks{font-size:8pt;font-style:italic;margin-top:2pt}
+  .req-prelim{flex:1;display:flex;flex-direction:column;margin-top:5pt;min-height:0;overflow:hidden}
+  .req-lines{flex:1;min-height:26pt;overflow:hidden}
+  .req-lines div{height:13pt;border-bottom:.5pt solid #999}
+  .req-foot{display:flex;justify-content:space-between;align-items:flex-end;gap:8pt;margin-top:6pt}
+  .req-mt{font-size:6.8pt;color:#333;text-align:center;min-width:32mm}
+  .req-mt div{border-top:.6pt solid #111;margin-bottom:2pt;height:12pt}`;
+function buildReqSlipsHTML(cat, p, names, opts) {
   const logoUrl = new URL('logo.png', location.href).href;
-  const per = REQ_PER_SLIP[kind];
-  // labs: grouped by section (Hematology, Blood Chemistry...) so the lab can split the work
-  if (kind === 'lab') names = [...names].sort((a, b) => {
-    const ca = LAB_CATEGORY_ORDER.indexOf(labCategoryOf(a)), cb = LAB_CATEGORY_ORDER.indexOf(labCategoryOf(b));
-    return ca !== cb ? ca - cb : labNameCompare(a, b);
-  });
+  const img = reqIsImg(cat), per = img ? REQ_PER_SLIP_IMG : REQ_PER_SLIP;
+  names = [...names].sort(labNameCompare);
   const chunks = [];
   for (let i = 0; i < names.length; i += per) chunks.push(names.slice(i, i + per));
   const age = p.admitType === 'newborn' && !(+p.age) ? 'Newborn' : (p.age !== undefined && p.age !== '' ? `${p.age} ${ageUnitLabel(p)}`.trim() : '');
   const ward = [wardMap[p.ward]?.label || p.ward, p.room].filter(Boolean).join(' / ');
-  const testsHTML = list => {
-    if (kind === 'img') return `<ul class="req-tests req-img">${list.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`;
-    let out = '', cat = null, open = false;
-    list.forEach(n => {
-      const c = labCategoryOf(n);
-      if (c !== cat) { if (open) out += '</ul>'; out += `<div class="req-cat">${esc(c)}</div><ul class="req-tests">`; cat = c; open = true; }
-      out += `<li>${esc(n)}</li>`;
-    });
-    return out + (open ? '</ul>' : '');
-  };
   return chunks.map((list, ci) => `
     <div class="rx-slip">
       <div class="rx-head"><img src="${logoUrl}" alt="logo"><div>
         <div class="rx-hosp">Congressman Lamberto L. Macias Memorial Hospital</div>
         <div class="rx-addr">Poblacion III, Siaton, Negros Oriental</div></div></div>
-      <div class="req-title">${kind === 'lab' ? 'LABORATORY REQUEST' : 'IMAGING REQUEST'}</div>
+      <div class="req-title">${esc(reqSlipTitle(cat))}</div>
       <div class="rx-pt">
         <div class="rx-pt-row"><div class="rx-wide"><span>Name:</span> <b>${esc(p.name || '')}</b></div><div><span>Date:</span> ${esc(fmtDate(opts.date))}</div></div>
         <div class="rx-pt-row"><div><span>Age/Sex:</span> ${esc([age, (p.sex || '').charAt(0).toUpperCase()].filter(Boolean).join(', '))}</div><div class="rx-wide"><span>Ward/Bed:</span> ${esc(ward)}</div></div>
       </div>
-      <div class="req-block"><div class="req-label">${kind === 'lab' ? 'Clinical impression' : 'Clinical history / impression'}</div><div class="req-dx">${esc(opts.dx || '')}</div></div>
-      <div class="req-block"><div class="req-label">${kind === 'lab' ? 'Tests requested' : 'Examination requested'}</div>${testsHTML(list)}</div>
+      <div class="req-block"><div class="req-label">${img ? 'Clinical history / impression' : 'Clinical impression'}</div><div class="req-dx">${esc(opts.dx || '')}</div></div>
+      <div class="req-block"><div class="req-label">${img ? 'Examination requested' : 'Tests requested — result'}</div>
+        <ul class="req-tests${img ? ' req-img' : ''}">${list.map(n => `<li><span class="req-name">${esc(n)}</span>${img ? '' : '<span class="req-res"></span>'}</li>`).join('')}</ul></div>
       ${opts.remarks ? `<div class="req-remarks">Remarks: ${esc(opts.remarks)}</div>` : ''}
-      <div class="rx-foot">
-        <div class="rx-page">${chunks.length > 1 ? `Page ${ci + 1} of ${chunks.length}` : ''}</div>
+      <div class="req-prelim"><div class="req-label">${img ? 'Preliminary reading' : 'Preliminary result'}</div><div class="req-lines">${'<div></div>'.repeat(18)}</div></div>
+      <div class="req-foot">
+        <div class="req-mt"><div></div>${img ? 'Radiologic Technologist' : 'Medical Technologist'}<br>Date/Time: __________</div>
         <div class="rx-doc"><div class="rx-doc-line"></div>
           <div class="rx-doc-name">${esc(rxDoctorName(opts.physician))}</div>
           <div class="rx-doc-lic">Requesting Physician<br>License No. ${opts.license ? esc(opts.license) : '__________'}</div>
         </div>
       </div>
+      ${chunks.length > 1 ? `<div class="rx-page" style="text-align:center;margin-top:2pt">Page ${ci + 1} of ${chunks.length}</div>` : ''}
     </div>`).join('');
 }
 async function printReq(which) {
@@ -4555,12 +4582,11 @@ async function printReq(which) {
   const license = document.getElementById('req-license').value.trim();
   const base = { physician, license, date: document.getElementById('req-date').value || localDateStr(Date.now()),
                  dx: document.getElementById('req-dx').value.trim() };
-  let html = '';
-  ['lab', 'img'].forEach(kind => {
-    if (which !== 'both' && which !== kind) return;
-    const names = reqItems.filter(it => it.on && it.img === (kind === 'img')).map(it => it.name);
-    if (names.length) html += buildReqSlipsHTML(kind, reqPatient || {}, names, { ...base, remarks: document.getElementById(`req-${kind}-remarks`).value.trim() });
-  });
+  const html = reqGroups(true)
+    .filter(g => which === 'both' || (which === 'img') === reqIsImg(g.cat))
+    .map(g => buildReqSlipsHTML(g.cat, reqPatient || {}, g.items.map(({ it }) => it.name),
+      { ...base, remarks: document.getElementById(reqIsImg(g.cat) ? 'req-img-remarks' : 'req-lab-remarks').value.trim() }))
+    .join('');
   if (!html) { showToast('⚠️ Tick at least one test to print'); return; }
   openPrintWindow(html, `${which === 'img' ? 'Imaging' : which === 'lab' ? 'Laboratory' : 'Lab & Imaging'} request — ${reqPatient?.name || ''}`, REQ_PRINT_STYLE);
   await saveLicense(physician, license);
@@ -5481,7 +5507,18 @@ function toggleLabsResults() {
 
 function closeModal() { document.getElementById('patient-modal').classList.remove('open'); }
 
+// One save at a time: a double-click (or a slow connection) used to run this twice and admit the
+// same baby as TWO records — the mother's score then counted a twin (G1P1 (1002)).
+let savingPatient = false;
 async function savePatient() {
+  if (savingPatient) return;
+  savingPatient = true;
+  const btn = document.getElementById('save-patient-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try { await savePatientNow(); }
+  finally { savingPatient = false; if (btn) { btn.disabled = false; btn.textContent = 'Save Patient'; } }
+}
+async function savePatientNow() {
   const name = formatName(document.getElementById('f-name').value);
   const ward = document.getElementById('f-ward').value;
   const date = document.getElementById('f-date').value;
