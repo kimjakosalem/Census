@@ -422,6 +422,25 @@ if ('serviceWorker' in navigator) {
     #rounds-container .patient-card{display:flex;flex-direction:column}
     #rounds-container .patient-card > .card-top{order:-2}
     #rounds-container .patient-card > .card-actions{order:-1;margin:2px 0 10px;border-top:none;padding-top:0;border-bottom:1px solid var(--border);padding-bottom:10px}
+    /* Rx window: medicine + sig get the full width; # quantity, ▲▼ and ✕ drop to their own line */
+    .rx-row{flex-wrap:wrap;padding:10px}
+    .rx-row > input[type=checkbox]{margin-top:12px}
+    .rx-main{flex:1 1 calc(100% - 30px)}
+    .rx-qty-wrap{margin-left:auto;gap:6px}
+    .rx-qty{width:64px}
+    .rx-step{flex-direction:row;gap:6px}
+    .rx-step button{width:38px;height:34px;font-size:12px}
+    .rx-row > .btn-sm{height:34px;min-width:38px}
+    .rx-add-row{flex-wrap:wrap}
+    .rx-add-row > input{flex:1 1 100%}
+    .rx-add-row > .btn{flex:1;justify-content:center}
+    /* Lab / Imaging window: one column; the section dropdown stays beside the test, compact */
+    .req-item{padding:5px 2px}
+    .req-item > span{min-width:0;overflow-wrap:anywhere}
+    .req-move{flex:0 0 118px;max-width:118px;font-size:16px;padding:3px 4px}
+    /* two-row footers: tool buttons two to a row, Cancel / Save full-size below */
+    .footer-tools{gap:6px}
+    .footer-tools .btn{flex:1 1 calc(50% - 6px);justify-content:center}
   }
 </style>
 </head>
