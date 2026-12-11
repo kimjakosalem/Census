@@ -1942,8 +1942,8 @@ const DEFAULT_COMMON_LABS = [
 // Groups the picker into sections instead of one long alphabetical strip. Any lab not listed
 // here (including staff-added ones) falls into "Other" rather than being hidden.
 const LAB_CATEGORIES = {
-  'Hematology': ['CBC','PT (Prothrombin Time)','PTT (Partial Thromboplastin Time)','Clotting Time','Bleeding Time','ESR','Peripheral Blood Smear','Reticulocyte Count'],
-  'Blood Bank': ['Blood Typing','Crossmatching','Cord Blood Typing'],
+  'Hematology': ['CBC','Blood Typing','Cord Blood Typing','PT (Prothrombin Time)','PTT (Partial Thromboplastin Time)','Clotting Time','Bleeding Time','ESR','Peripheral Blood Smear','Reticulocyte Count'],
+  'Blood Bank': ['Crossmatching'],
   'Blood Chemistry': ['FBS','RBS','HbA1c','BUN','Creatinine','Sodium','Potassium','SGPT (ALT)','SGOT (AST)','Lipid Profile','Uric Acid','Troponin I','Bilirubin (Total/Direct)','75g OGTT','CBG'],
   'Urinalysis': ['Urinalysis','Pregnancy Test (UPT)'],
   'Stool Exam': ['Fecalysis','FOBT'],
@@ -1967,8 +1967,8 @@ const LAB_CATEGORY_RULES = [
   ['Microbiology',          /culture|sensitivity|\bc\s*\/?\s*s\b|gram stain|\bkoh\b|\bafb\b|genexpert|gene xpert|acid[- ]fast|fungal|\btb\b dna|mycobact|group b strep/],
   ['ECG / 2D Echo',         /\becg\b|\bekg\b|electrocardio|2d[- ]?echo|echocardio|\becho\b/],
   ['Imaging',               /ultraso|\butz\b|\buts\b|x-?ray|radiograph|babygram|\bcxr\b|\bct\b|ct-?scan|\bmri\b|doppler|mammogra|fluorosc|\bscan\b|imaging|\bxr\b|\bapl\b|chest\s*(ap|pa|lat)|\bkub\b(?!.*urin)|biophysical|\bbps\b|nuchal|transvaginal|\btvs\b/],
-  ['Blood Bank',            /blood typ|cord blood|crossmatch|cross-?match|coombs|\babo\b/],
-  ['Hematology',            /\bcbc\b|complete blood count|bleeding time|clotting time|platelet|coagulat|prothrombin|\bpt\b|\bptt\b|\baptt\b|\binr\b|\besr\b|reticulocyt|blood smear|h[ae]moglobin|h[ae]matocrit|g6pd|sickling/],
+  ['Blood Bank',            /crossmatch|cross-?match|coombs/],
+  ['Hematology',            /\bcbc\b|blood typ|cord blood|\babo\b|complete blood count|bleeding time|clotting time|platelet|coagulat|prothrombin|\bpt\b|\bptt\b|\baptt\b|\binr\b|\besr\b|reticulocyt|blood smear|h[ae]moglobin|h[ae]matocrit|g6pd|sickling/],
   ['Stool Exam',            /fecalysis|\bstool\b|\bfobt\b|occult blood|\bova\b|parasit/],
   ['Urinalysis',            /urinalysis|\burine\b|\bua\b|pregnancy test|\bupt\b/],
   ['Serology / Immunology', /hbsag|hepatitis|anti-?hcv|\bhcv\b|\bhbv\b|\bhiv\b|dengue|covid|antigen|antibod|\big[gme]\b|\brpr\b|\bvdrl\b|syphilis|\bana\b|rheumatoid|\bra\b factor|\baso\b|widal|typhidot|leptospira|serolog|\bhcg\b|allergy|immunoglob/],
