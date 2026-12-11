@@ -328,6 +328,11 @@ if ('serviceWorker' in navigator) {
   .footer-tools{flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;padding-bottom:10px;border-bottom:1px dashed var(--border)}
   .footer-tools .btn{padding:7px 12px;font-size:13px}
   .footer-cancel{margin-right:auto}
+  .draft-banner{background:rgba(79,126,248,.1);border:1px solid #4f7ef8;border-radius:8px;padding:10px 12px;margin-bottom:14px;display:flex;flex-direction:column;gap:8px}
+  .draft-head{font-size:12.5px;font-weight:700;color:var(--text)}
+  .draft-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .draft-info{flex:1;min-width:160px;display:flex;flex-direction:column;font-size:13px}
+  .draft-info span{font-size:11.5px;color:var(--text3)}
 
   .confirm-modal{background:var(--surface);border:1px solid var(--border);border-radius:14px;width:100%;max-width:420px;padding:28px;box-shadow:0 24px 64px rgba(0,0,0,.6);text-align:center}
   .confirm-icon{width:56px;height:56px;background:var(--danger-bg);border-radius:50%;display:flex;align-items:center;justify-content:center;margin:0 auto 16px;font-size:24px;border:1px solid #5a2222}
@@ -618,6 +623,7 @@ if ('serviceWorker' in navigator) {
       <button class="modal-close" onclick="closeModal()">×</button>
     </div>
     <div class="modal-body">
+      <div id="admit-draft-banner" class="draft-banner" style="display:none"></div>
       <input type="hidden" id="edit-id">
       <input type="hidden" id="f-motherId">
       <div class="form-grid">
@@ -3413,7 +3419,7 @@ function admitFormOrderData() {
   d.isEdit = !!document.getElementById('edit-id').value;
   // an already-admitted mother now delivered: her new orders are the postpartum set, not an admission
   // (a Direct-to-DR mother keeps the whole prepartum + postpartum order — kind 'directDR', not this)
-  if (d.isEdit && d.orderKind === 'postpartum') {
+  if (d.isEdit && d.orderKind === 'postpartum' && document.getElementById('edit-id').value !== justAdmittedId) {
     d.postpartumOnly = true;
     d.meds = latestLogEntry(d.meds); d.plan = latestLogEntry(d.plan);
   }
@@ -3422,6 +3428,9 @@ function admitFormOrderData() {
 function printAdmissionPacket() {
   const d = admitFormOrderData();
   if (!d.name) { showToast('⚠️ Enter the patient name first'); return; }
+  // a saved patient's Therapeutics / Plan / Remarks are dated logs — print the latest entry's text,
+  // not the '— Dec 11, 3:00 PM:' stamps (just after admitting, that entry IS the admission order)
+  if (d.isEdit && !d.postpartumOnly) ['meds', 'plan', 'remarks'].forEach(k => { d[k] = latestLogEntry(d[k]); });
   openPrintWindow(buildHistoryPEPageHTML(d) + buildDoctorsOrderPageHTML(d), `Admission Record — ${d.name}`);
 }
 
@@ -5460,6 +5469,8 @@ function openAdmitModal() {
   initAbxEditor('f', {});
   resetDxPicker('f-admDx');
   resetDxPicker('f-dx');
+  startAdmitDraft();
+  setFormCancelLabel('Cancel');
   scrollModalTop('patient-modal');
 }
 
@@ -5467,6 +5478,9 @@ function openEditModal(id) {
   const p = patients[id]; if (!p) return;
   document.getElementById('modal-title').textContent = 'Edit — ' + (p.name||'');
   document.getElementById('edit-id').value = id;
+  if (id !== justAdmittedId) { justAdmittedId = null; admitDraftId = null; }
+  document.getElementById('admit-draft-banner').style.display = 'none';
+  setFormCancelLabel(id === justAdmittedId ? 'Close' : 'Cancel');
   lastAutoHist = {};
   ['name','age','sex','date','ward','room','physician','diet','ivf','ss','dx','labsOrdered','labs','meds','plan','remarks',
    'admDx','cc','hpi','pmh','psh','occupation','familyHx','ros','pe','height','weight',
@@ -5525,6 +5539,111 @@ function toggleLabsResults() {
 }
 
 function closeModal() { document.getElementById('patient-modal').classList.remove('open'); }
+
+/* ===== ADMIT FORM BACKUP (this browser only) =====
+   A power cut or an accidental close before Save used to lose the whole admission. While a NEW
+   admission is being typed, the form is copied into this browser's localStorage every few seconds.
+   The next time the Admit form opens, any unsaved backups are offered back (Restore / Discard).
+   Saving the admission deletes its backup. Local only: nothing goes to Firebase until Save. */
+const ADMIT_DRAFTS_KEY = 'admitDrafts_v1';
+const ADMIT_DRAFT_MAX_AGE = 3 * 86400000;   // backups older than 3 days are dropped
+let admitDraftId = null, admitDraftLast = '';
+// the patient admitted from the form that is still open (it stays open after Save as an Edit form)
+let justAdmittedId = null;
+
+function readAdmitDrafts() {
+  try {
+    const all = JSON.parse(localStorage.getItem(ADMIT_DRAFTS_KEY) || '{}') || {};
+    Object.keys(all).forEach(k => { if (!all[k] || Date.now() - (all[k].savedAt || 0) > ADMIT_DRAFT_MAX_AGE) delete all[k]; });
+    return all;
+  } catch (e) { return {}; }
+}
+function writeAdmitDrafts(all) {
+  try { localStorage.setItem(ADMIT_DRAFTS_KEY, JSON.stringify(all)); } catch (e) {}
+}
+function deleteAdmitDraft(id) {
+  if (!id) return;
+  const all = readAdmitDrafts(); delete all[id]; writeAdmitDrafts(all);
+}
+// every field of the form (f-…), plus the bits that live outside inputs
+function collectAdmitForm() {
+  const fields = {};
+  document.querySelectorAll('#patient-modal input[id^="f-"], #patient-modal select[id^="f-"], #patient-modal textarea[id^="f-"]').forEach(el => {
+    if (/^f-abx-/.test(el.id)) return;
+    fields[el.id] = el.type === 'checkbox' ? el.checked : el.value;
+  });
+  return { fields, type: currentAdmitType, labs: [...currentLabsPending], abx: currentAbx || {}, title: document.getElementById('modal-title').textContent };
+}
+// worth keeping only once something real has been typed (the date/physician defaults don't count)
+function admitFormHasContent(d) {
+  const f = d.fields;
+  return !!(f['f-name'] || '').trim() || d.labs.length > 0 || Object.keys(d.abx).length > 0 ||
+    ['f-cc','f-hpi','f-pmh','f-pe','f-admDx','f-diet','f-ivf','f-meds','f-plan','f-remarks','f-labsOrdered','f-obAog','f-nbWeight'].some(k => (f[k] || '').trim());
+}
+function backupAdmitForm() {
+  const modal = document.getElementById('patient-modal');
+  if (!admitDraftId || !modal.classList.contains('open') || document.getElementById('edit-id').value) return;
+  const d = collectAdmitForm();
+  if (!admitFormHasContent(d)) return;
+  const sig = JSON.stringify(d);
+  if (sig === admitDraftLast) return;
+  admitDraftLast = sig;
+  const all = readAdmitDrafts();
+  all[admitDraftId] = { ...d, savedAt: Date.now() };
+  // keep the 5 most recent
+  Object.keys(all).sort((a, b) => all[b].savedAt - all[a].savedAt).slice(5).forEach(k => delete all[k]);
+  writeAdmitDrafts(all);
+}
+setInterval(backupAdmitForm, 3000);
+window.addEventListener('beforeunload', backupAdmitForm);
+document.addEventListener('visibilitychange', () => { if (document.hidden) backupAdmitForm(); });
+
+// after admitting, the patient is saved — the button that leaves the form says Close, not Cancel
+function setFormCancelLabel(t) { const b = document.querySelector('#patient-modal .footer-cancel'); if (b) b.textContent = t; }
+function startAdmitDraft() {
+  admitDraftId = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  admitDraftLast = '';
+  justAdmittedId = null;
+  renderAdmitDraftBanner();
+}
+function renderAdmitDraftBanner() {
+  const box = document.getElementById('admit-draft-banner');
+  const all = readAdmitDrafts();
+  const list = Object.entries(all).filter(([k]) => k !== admitDraftId).sort((a, b) => b[1].savedAt - a[1].savedAt).slice(0, 3);
+  if (!list.length || document.getElementById('edit-id').value) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  const when = t => {
+    const d = new Date(t), today = localDateStr(Date.now()) === localDateStr(t);
+    return (today ? '' : fmtDate(localDateStr(t)) + ' ') + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  };
+  box.innerHTML = `<div class="draft-head">💾 Unsaved admission${list.length > 1 ? 's' : ''} backed up in this browser</div>` +
+    list.map(([k, d]) => `<div class="draft-row">
+      <div class="draft-info"><b>${esc((d.fields['f-name'] || '').trim() || '(no name yet)')}</b><span>${esc(when(d.savedAt))}${d.fields['f-admDx'] ? ' · ' + esc(d.fields['f-admDx'].slice(0, 40)) : ''}</span></div>
+      <button type="button" class="btn btn-primary btn-sm" onclick="restoreAdmitDraft('${k}')">Restore</button>
+      <button type="button" class="btn btn-outline btn-sm" onclick="discardAdmitDraft('${k}')">Discard</button>
+    </div>`).join('');
+  box.style.display = '';
+}
+function discardAdmitDraft(k) { deleteAdmitDraft(k); renderAdmitDraftBanner(); }
+function restoreAdmitDraft(k) {
+  const d = readAdmitDrafts()[k]; if (!d) { renderAdmitDraftBanner(); return; }
+  setAdmitType(d.type || 'general');
+  Object.entries(d.fields).forEach(([id, v]) => {
+    const el = document.getElementById(id); if (!el) return;
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+  });
+  if (d.title) document.getElementById('modal-title').textContent = d.title;
+  const mid = d.fields['f-motherId'], mom = mid && patients[mid];
+  document.getElementById('nb-mother-link').textContent = mom ? '🔗 Linked to ' + (mom.name || '') + ' — ' + (mom.room || wardMap[mom.ward]?.label || mom.ward || '') : '';
+  initLabsPicker('f', d.labs || []);
+  initAbxEditor('f', d.abx || {});
+  ['f-meds', 'f-plan', 'f-remarks'].forEach(id => updateMedsPreview(id, id + '-preview'));
+  // carry on in the restored backup (one backup per admission, not a copy of a copy)
+  deleteAdmitDraft(admitDraftId);
+  admitDraftId = k; admitDraftLast = JSON.stringify(collectAdmitForm());
+  renderAdmitDraftBanner();
+  scrollModalTop('patient-modal');
+  showToast('💾 Admission restored — check it, then Save');
+}
 
 // One save at a time: a double-click (or a slow connection) used to run this twice and admit the
 // same baby as TWO records — the mother's score then counted a twin (G1P1 (1002)).
@@ -5605,12 +5724,24 @@ async function savePatientNow() {
   }
   await db.ref('patients/'+id).set(data);
   if (data.motherId) await syncMotherDx(data.motherId, id, data);
-  closeModal();
+  if (existingId) {
+    closeModal();
+    showToast('✓ Patient updated');
+    return;
+  }
   // A newly admitted patient can silently fail to appear if a ward tab, search text, or a
   // Priority/Today/Doctor filter from earlier browsing is still active — reset the view so the
   // freshly saved patient is always visible without needing a page refresh.
-  if (!existingId) resetCensusFilters();
-  showToast(existingId ? '✓ Patient updated' : '✓ Patient admitted');
+  resetCensusFilters();
+  // It's safe in Firebase now, so its local backup goes — and the form STAYS OPEN as this
+  // patient's Edit form, so Notes → iHOMIS, ℞ Rx, Lab/Imaging and Print are one tap away instead
+  // of find the card → Edit.
+  deleteAdmitDraft(admitDraftId); admitDraftId = null;
+  justAdmittedId = id;
+  if (!patients[id]) patients[id] = { ...data, id };
+  openEditModal(id);
+  document.getElementById('modal-title').textContent = '✓ Admitted — ' + (data.name || '');
+  showToast('✓ Admitted and saved — now Notes → iHOMIS, ℞ Rx, Lab/Imaging, then Close', 4000);
 }
 
 // "1-0-0-1" / "1001" / blank → [T, P, A, L]; null when it can't be read as four numbers (left alone)
