@@ -3386,7 +3386,8 @@ function composeFormatDx() {
     // the mother's age and G/P score come from her linked record, when there is one
     const mom = patients[v('f-motherId')];
     const momAge = mom?.age && mom.ageUnit !== 'mo' ? mom.age + '-year-old' : '';
-    const momScore = mom ? obScoreDx(mom) : '';
+    // her score as it will read once this baby is counted (G2P1 (1001) in labor → G2P2 (2002))
+    const momScore = mom ? obScoreDx({ ...mom, ...(obScoreAfterBaby(mom, v('edit-id'), v('f-nbMaturity')) || {}) }) : '';
     const del = v('f-nbDelivery').replace(/\s*\(.*\)/,'').replace(/^Assisted — /,'');
     let head = baby;
     if (del) head += ', delivered via ' + del;
@@ -3705,7 +3706,7 @@ const ORDER_SETS = {
     diet: 'DAT, increase oral fluid intake', ivf: 'D5LR 1L + Oxytocin 20 units to run for 8 hours',
     labs: ['CBC', 'Blood Typing'],
     meds: 'Mefenamic acid 500 mg cap q6h PRN for pain\nFerrous sulfate + folic acid 1 tab OD\nCefuroxime 500 mg tab BID PO x 7 days',
-    plan: 'Encourage breastfeeding / rooming-in; perineal care',
+    plan: 'Skin-to-skin contact with baby for 1 hour\nRooming-in; encourage breastfeeding\nPerineal care',
     monitoring: ['Monitoring: VS q15 min x 1 hr, then q30 min x 1 hr, then q4h; watch for vaginal bleeding; fundal massage', 'Refer accordingly.']
   },
   // Direct to DR — one order: delivery-room (prepartum) orders, then "Postpartum Orders:" and the
@@ -3715,7 +3716,7 @@ const ORDER_SETS = {
     label: 'newborn',
     diet: 'Exclusive breastfeeding on demand', ivf: '', labs: ['Newborn Screening', 'Newborn Hearing Screening'],
     meds: 'Vitamin K 1 mg IM\nErythromycin eye ointment both eyes\nHepatitis B vaccine 0.5 mL IM\nBCG 0.05 mL ID',
-    plan: 'NBS after 24 hours of life; rooming-in; dry cord care',
+    plan: 'Skin-to-skin contact with mother for 1 hour\nRooming-in\nNBS after 24 hours of life\nDry cord care',
     monitoring: ['Monitoring: VS q4h; watch for jaundice, cyanosis, poor suck', 'Refer accordingly.']
   }
 };
@@ -6241,6 +6242,25 @@ function parseTpal(s) {
   return n.length === 4 ? n : null;
 }
 
+// The mother's OB score once this baby is counted: G1P0 → G1P1 (1001). The delivery that ends her
+// labor adds 1 to P and to T (or to Preterm for a preterm baby) and 1 to L; a twin saved after that
+// adds only to L (still one delivery). Each baby is counted once (obCountedBabies), so re-saving a
+// baby never double-counts, and a mother admitted already delivered keeps the score that was typed
+// in. null = no change. Used by the newborn form's diagnosis and by syncMotherDx.
+function obScoreAfterBaby(mom, babyId, maturity) {
+  const delivering = !mom.obDelivery || mom.obDelivery === OB_IN_LABOR;
+  const counted = mom.obCountedBabies || {};
+  if ((babyId && counted[babyId]) || !(delivering || Object.keys(counted).length)) return null;
+  const upd = {};
+  const tpal = parseTpal(mom.obTpal);
+  if (delivering) {
+    if (mom.obG) upd.obP = String((parseInt(mom.obP, 10) || 0) + 1);
+    if (tpal) tpal[maturity === 'Preterm' ? 1 : 0]++;
+  }
+  if (tpal) { tpal[3]++; upd.obTpal = tpal.join('-'); }
+  return upd;
+}
+
 // Saving her newborn updates the mother. The baby is out, so a mother still charted as in labor
 // (or with no delivery set) becomes delivered — by the baby's "Delivered via" (NSD by default),
 // on the baby's birth date/time — and gets a Presentation (Cephalic unless breech) if none was set.
@@ -6258,19 +6278,27 @@ async function syncMotherDx(motherId, babyId, baby) {
     if (!mom.obDelDate && baby.nbBirthDate) upd.obDelDate = baby.nbBirthDate;
     if (!mom.obDelTime && baby.nbBirthTime) upd.obDelTime = baby.nbBirthTime;
   }
-  // OB score after delivery: G1P0 → G1P1 (1001). The delivery that ends her labor adds 1 to P and to
-  // T (or to Preterm for a preterm baby) and 1 to L; a twin saved after that adds only to L (still one
-  // delivery). Each baby is counted once (obCountedBabies), so re-saving a baby never double-counts,
-  // and a mother admitted already delivered keeps the score that was typed in.
-  const counted = mom.obCountedBabies || {};
-  if (!counted[babyId] && (delivering || Object.keys(counted).length)) {
-    const tpal = parseTpal(mom.obTpal);
-    if (delivering) {
-      if (mom.obG) upd.obP = String((parseInt(mom.obP, 10) || 0) + 1);
-      if (tpal) tpal[baby.nbMaturity === 'Preterm' ? 1 : 0]++;
-    }
-    if (tpal) { tpal[3]++; upd.obTpal = tpal.join('-'); }
-    upd['obCountedBabies/' + babyId] = true;
+  // OB score after delivery (see obScoreAfterBaby)
+  const score = obScoreAfterBaby(mom, babyId, baby.nbMaturity);
+  if (score) { Object.assign(upd, score); upd['obCountedBabies/' + babyId] = true; }
+  // She was in labor, so her orders are still the labor set: switch them to the standard postpartum
+  // orders, as ⚡ Fill standard postpartum orders would. Diet / IVF are replaced only while they are
+  // blank or still the labor-set order (a hand-typed diet stays); labs are added; Meds / Plan get the
+  // set as a new dated entry on her chart log.
+  let ordersFilled = false;
+  const kind = delivering ? orderKindFor('parturient', upd.obDelivery, mom.obAdmitTo) : '';
+  if (kind === 'postpartum' || kind === 'directDR') {
+    const set = ORDER_SETS.postpartum, lab = ORDER_SETS.labor;
+    [['diet', lab.diet], ['ivf', lab.ivf]].forEach(([f, laborV]) => {
+      const cur = (mom[f] || '').trim();
+      if (set[f] && (!cur || cur === laborV) && cur !== set[f]) { upd[f] = set[f]; ordersFilled = true; }
+    });
+    const labs = (mom.labsOrdered || '').split(',').map(x => x.trim()).filter(Boolean);
+    const addLabs = set.labs.filter(n => !labs.includes(n));
+    if (addLabs.length) { upd.labsOrdered = [...labs, ...addLabs].join(', '); ordersFilled = true; }
+    ['meds', 'plan'].forEach(f => {
+      if (set[f] && latestLogEntry(mom[f]) !== set[f]) { upd[f] = appendStamped(mom[f], set[f]); ordersFilled = true; }
+    });
   }
   if (!mom.obPresentation) upd.obPresentation = /breech/i.test(baby.nbDelivery || '') ? 'Breech' : 'Cephalic';
   const withBaby = composeObDx({ ...mom, ...upd }, [...others, baby]);
@@ -6282,7 +6310,7 @@ async function syncMotherDx(motherId, babyId, baby) {
   await db.ref('patients/' + motherId).update(upd);
   if (upd.obDelivery || upd.obPresentation || upd.obTpal || upd.obP) {
     const what = [upd.obP || upd.obTpal ? obScoreDx({ ...mom, ...upd }) : '', upd.obDelivery ? upd.obDelivery.replace(/\s*\(.*\)/, '') : '', upd.obPresentation || ''].filter(Boolean).join(', ');
-    setTimeout(() => showToast('🤱 Mother\'s chart updated: ' + what + (upd.admDx ? ' + diagnosis' : '')), 2600);
+    setTimeout(() => showToast('🤱 Mother\'s chart updated: ' + what + (upd.admDx ? ' + diagnosis' : '') + (ordersFilled ? ' + postpartum orders' : ''), 4000), 2600);
   }
 }
 
