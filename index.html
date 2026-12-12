@@ -319,6 +319,25 @@ if ('serviceWorker' in navigator) {
   label{font-size:11px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.4px}
   input,select,textarea{padding:9px 12px;border:1px solid var(--border2);border-radius:8px;font-size:14px;font-family:'DM Sans',sans-serif;color:var(--text);background:var(--surface2);transition:all .15s;outline:none}
   input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,126,248,.18);background:var(--surface3)}
+  /* Chrome paints a picked autofill suggestion (a value typed before) white/pale blue — keep the dark box */
+  input:-webkit-autofill,input:-webkit-autofill:hover,input:-webkit-autofill:focus,
+  textarea:-webkit-autofill,select:-webkit-autofill{-webkit-text-fill-color:var(--text);caret-color:var(--text);
+    -webkit-box-shadow:0 0 0 1000px var(--surface2) inset;box-shadow:0 0 0 1000px var(--surface2) inset;transition:background-color 99999s ease-out 0s}
+  input:autofill{background:var(--surface2);color:var(--text)}
+  /* medication order autocomplete (Medications / New Orders) */
+  .med-ac{position:relative}
+  .med-ac-list{position:absolute;left:0;right:0;top:100%;margin-top:3px;z-index:30;background:var(--surface);border:1px solid var(--accent);border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.55);max-height:280px;overflow-y:auto;padding:4px}
+  .med-ac-item{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:6px;cursor:pointer;font-size:13px;color:var(--text)}
+  .med-ac-item.on,.med-ac-item:hover{background:rgba(79,126,248,.18)}
+  .med-ac-text{flex:1;min-width:0}
+  .med-ac-sub{display:block;font-size:11px;color:var(--text3);margin-top:1px}
+  .med-ac-tag{font-size:10px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;padding:1px 6px;border-radius:9px;background:rgba(79,126,248,.15);color:#8fb0ff;white-space:nowrap}
+  .med-ac-tag.ped{background:rgba(52,211,153,.14);color:#6ee7b7}
+  .med-ac-x{flex:0 0 auto;width:24px;height:24px;border:none;border-radius:6px;background:transparent;color:var(--text3);font-size:15px;cursor:pointer;line-height:1}
+  .med-ac-x:hover{background:rgba(248,113,113,.18);color:#f87171}
+  .med-ac-hint{font-size:11px;color:var(--text3);padding:4px 8px 2px}
+  /* ICD-10 list folded away until searched or opened */
+  .dx-toggle{background:none;border:none;color:var(--accent);font-size:12px;font-weight:600;cursor:pointer;padding:2px 0;text-align:left;font-family:inherit}
   select option{background:var(--surface2)}
   textarea{resize:vertical;min-height:68px;line-height:1.5}
   .modal-footer{display:flex;gap:10px;padding:14px 24px;border-top:1px solid var(--border);justify-content:flex-end;flex-wrap:wrap;background:var(--bg2);border-radius:0 0 14px 14px}
@@ -1002,8 +1021,8 @@ if ('serviceWorker' in navigator) {
           <textarea id="f-labs" placeholder="CBC, chemistry, cultures, imaging..."></textarea>
         </div>
         <div class="form-group full">
-          <div class="label-row"><label>Medications / Orders</label><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="copyHistoryField('f-meds')">📋 Copy</button></div>
-          <textarea id="f-meds" placeholder="Current medications and standing orders..." oninput="updateMedsPreview('f-meds','f-meds-preview')"></textarea>
+          <div class="label-row"><label>Medications / Orders</label><span style="display:flex;gap:6px"><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="openDrugDbModal()" title="See, add or remove medicines in the drug list">📚 Drug list</button><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="copyHistoryField('f-meds')">📋 Copy</button></span></div>
+          <textarea id="f-meds" placeholder="Type a drug (e.g. ceftri) — pick a full order from the list..." oninput="updateMedsPreview('f-meds','f-meds-preview')"></textarea>
           <div id="f-meds-preview" class="meds-preview" style="display:none"></div>
         </div>
         <div class="form-group full">
@@ -1063,11 +1082,11 @@ if ('serviceWorker' in navigator) {
         </div>
         <div class="form-group">
           <label>License No.</label>
-          <input type="text" id="rx-license" placeholder="PRC License No." autocomplete="off">
+          <input type="text" id="rx-license" placeholder="PRC License No." autocomplete="off" onchange="saveLicense(document.getElementById('rx-physician').value, this.value)">
         </div>
         <div class="form-group">
           <label>PTR No.</label>
-          <input type="text" id="rx-ptr" placeholder="PTR No." autocomplete="off">
+          <input type="text" id="rx-ptr" placeholder="PTR No." autocomplete="off" onchange="savePtr(document.getElementById('rx-physician').value, this.value)">
         </div>
         <div class="form-group">
           <label>Days to cover</label>
@@ -1156,7 +1175,7 @@ if ('serviceWorker' in navigator) {
         </div>
         <div class="form-group">
           <label>License No.</label>
-          <input type="text" id="req-license" placeholder="PRC License No." autocomplete="off">
+          <input type="text" id="req-license" placeholder="PRC License No." autocomplete="off" onchange="saveLicense(document.getElementById('req-physician').value, this.value)">
         </div>
         <div class="form-group" id="req-source-row" style="display:none">
           <label>Read labs from</label>
@@ -1623,8 +1642,8 @@ if ('serviceWorker' in navigator) {
           <textarea id="r-labs" placeholder="New labs / imaging results..."></textarea>
         </div>
         <div class="form-group full">
-          <label>New Orders</label>
-          <textarea id="r-orders" placeholder="New orders / medication changes..." oninput="updateMedsPreview('r-orders','r-orders-preview')"></textarea>
+          <div class="label-row"><label>New Orders</label><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="openDrugDbModal()" title="See, add or remove medicines in the drug list">📚 Drug list</button></div>
+          <textarea id="r-orders" placeholder="New orders / medication changes — type a drug to pick a full order..." oninput="updateMedsPreview('r-orders','r-orders-preview')"></textarea>
           <div id="r-orders-preview" class="meds-preview" style="display:none"></div>
         </div>
         <div class="form-group full">
@@ -1741,9 +1760,19 @@ const HOSPITAL_CHIEF = 'Dr. Jenellie Faith B. Ozoa';
 // in the Abstract form per doctor, then filled in automatically on abstracts and med certs.
 let doctorLicenses = {};
 function licKey(name) { return String(name || '').trim().toLowerCase().replace(/^dr\.?\s+/, '').replace(/[.#$\[\]\/]/g, '').replace(/\s+/g, '_'); }
-function licenseOf(name) { return (name && doctorLicenses[licKey(name)]) || ''; }
+// also kept in this browser (localStorage), so a number typed once still fills in next time even if
+// the shared save didn't go through
+const LIC_LOCAL_KEY = 'doctorLicenses_local_v1';
+function localLicenses() { try { return JSON.parse(localStorage.getItem(LIC_LOCAL_KEY) || '{}') || {}; } catch (e) { return {}; } }
+function rememberLicenseLocal(key, val) {
+  try { const m = localLicenses(); m[key] = val; localStorage.setItem(LIC_LOCAL_KEY, JSON.stringify(m)); } catch (e) {}
+}
+function licenseOf(name) { return (name && (doctorLicenses[licKey(name)] || localLicenses()[licKey(name)])) || ''; }
 async function saveLicense(name, lic) {
-  if (!name || !lic || lic === licenseOf(name)) return;
+  lic = String(lic || '').trim();
+  if (!name || !lic) return;
+  rememberLicenseLocal(licKey(name), lic);
+  if (lic === doctorLicenses[licKey(name)]) return;
   doctorLicenses[licKey(name)] = lic;
   try { await db.ref('doctorLicenses/' + licKey(name)).set(lic); }
   catch (e) { showToast('⚠️ License No. printed but could not be saved for next time'); }
@@ -1838,11 +1867,17 @@ function lookupMedAbbrev(key) {
 }
 function expandMeds(text) {
   if (!text) return text;
-  return text.replace(/[A-Za-z][A-Za-z0-9]*(?:\+[A-Za-z][A-Za-z0-9]*)*/g, token => {
+  return text.replace(/[A-Za-z][A-Za-z0-9]*(?:\+[A-Za-z][A-Za-z0-9]*)*/g, (token, at, whole) => {
     if (token.includes('+')) {
       return token.split('+').map(t => lookupMedAbbrev(t.toLowerCase()) || t).join(' + ');
     }
-    return lookupMedAbbrev(token.toLowerCase()) || token;
+    const full = lookupMedAbbrev(token.toLowerCase());
+    if (!full) return token;
+    // already written out: "Acetylcysteine (NAC)" must not become "Acetylcysteine (Acetylcysteine (NAC))"
+    const head = full.split('(')[0].trim().toLowerCase();
+    if (head && full.includes('(') && /\(\s*$/.test(whole.slice(0, at)) &&
+        whole.slice(0, at).replace(/\(\s*$/, '').trim().toLowerCase().endsWith(head)) return token;
+    return full;
   });
 }
 // fields that may mention drugs in free text and should show expanded names wherever displayed
@@ -1855,6 +1890,362 @@ function updateMedsPreview(srcId, outId) {
   if (!val.trim()) { out.style.display = 'none'; return; }
   out.textContent = '💊 Reads as: ' + expandMeds(val);
   out.style.display = '';
+}
+
+/* ===== MEDICATION ORDER AUTOCOMPLETE =====
+   Typing in Medications / Orders (Admit + Edit) or New Orders (Rounds) shows whole orders to pick:
+   "ceftri" → "Ceftriaxone 2gm IV infusion for 30 mins q24h". Sources, merged:
+     · orders the ward has actually written — learned on every Save (Firebase medOrders/, also kept in
+       this browser), plus the orders on the patients admitted right now;
+     · a short starter list of common adult orders.
+   Ranked by how many patients got that order, with orders used for a matching diagnosis first
+   (CAP → Ceftriaxone / Azithromycin). A pediatric patient sees only pediatric orders, re-dosed for
+   their weight (an order learned as 750 mg for 15 kg = 50 mg/kg → 1000 mg for a 20 kg child).
+   The small × removes a wrong line from everyone's suggestions. Picking an antibiotic starts its
+   tracker. Abbreviations typed in these boxes turn into the full name as soon as the word ends. */
+const MED_ORDER_SEEDS = [
+  ['Ceftriaxone 2gm IV infusion for 30 mins q24h', 'pneumonia cap'],
+  ['Azithromycin 500mg 1 tab OD x 3 days', 'pneumonia cap'],
+  ['Cefuroxime 750mg IV q8h (ANST)', 'pneumonia uti'],
+  ['Cefuroxime 1.5gm IV q8h (ANST)', 'pneumonia cap'],
+  ['Ampicillin-Sulbactam 1.5gm IV q6h (ANST)', 'pneumonia aspiration'],
+  ['Piperacillin-Tazobactam 4.5gm IV q6h (ANST)', 'pneumonia hap sepsis'],
+  ['Ciprofloxacin 400mg IV q12h', 'uti pyelonephritis'],
+  ['Metronidazole 500mg IV q8h', 'appendicitis amoebiasis'],
+  ['Doxycycline 100mg 1 cap BID x 7 days', 'leptospirosis'],
+  ['Oseltamivir 75mg 1 cap BID x 5 days', 'influenza ili'],
+  ['Omeprazole 40mg IV OD', 'gastritis ugib apd'],
+  ['Paracetamol 500mg 1 tab q4h PRN for fever', ''],
+  ['Paracetamol 300mg IV q4h PRN for fever', ''],
+  ['Salbutamol 1 nebule q6h', 'asthma copd'],
+  ['Salbutamol-Ipratropium (Combivent) 1 nebule q8h', 'asthma copd pneumonia'],
+  ['Hydrocortisone 100mg IV q8h', 'asthma copd'],
+  ['Acetylcysteine (NAC) 600mg 1 sachet OD', 'pneumonia copd'],
+  ['Ambroxol 30mg 1 tab TID', 'pneumonia'],
+  ['Metoclopramide 10mg IV q8h PRN for vomiting', 'age gastroenteritis'],
+  ['Ketorolac 30mg IV q8h PRN for pain', ''],
+  ['Tramadol 50mg IV q8h PRN for pain', ''],
+  ['Hyoscine N-butylbromide 20mg IV q8h PRN for abdominal pain', 'age gastroenteritis'],
+  ['Furosemide 20mg IV q12h', 'chf heart failure'],
+  ['Amlodipine 10mg 1 tab OD', 'hypertension hpn'],
+  ['Losartan 50mg 1 tab OD', 'hypertension hpn'],
+  ['Metformin 500mg 1 tab BID', 'diabetes dm'],
+  ['Aspirin 80mg 1 tab OD', 'stroke cvd acs'],
+  ['Clopidogrel 75mg 1 tab OD', 'stroke cvd acs'],
+  ['Atorvastatin 40mg 1 tab HS', 'stroke cvd acs'],
+];
+const MED_LOCAL_KEY = 'medOrders_local_v1';
+let medOrdersDb = {};
+function localMedOrders() { try { return JSON.parse(localStorage.getItem(MED_LOCAL_KEY) || '{}') || {}; } catch (e) { return {}; } }
+function saveLocalMedOrder(key, entry) {
+  try { const m = localMedOrders(); m[key] = { ...(m[key] || {}), ...entry }; localStorage.setItem(MED_LOCAL_KEY, JSON.stringify(m)); } catch (e) {}
+}
+function watchMedOrders() {
+  medOrdersDb = localMedOrders();
+  db.ref('medOrders').on('value', snap => { medOrdersDb = { ...localMedOrders(), ...(snap.val() || {}) }; medAcMinedSig = ''; },
+    err => { console.warn('medOrders not readable — using this browser\'s learned orders', err); medOrdersDb = localMedOrders(); });
+}
+function medNorm(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+function medHash(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+}
+// a pediatric order is stored as a template + mg/kg, so "750mg for 15 kg" and "1g for 20 kg" are one order
+function medNiceMgKg(v) { return v >= 10 ? Math.round(v / 5) * 5 : v >= 1 ? Math.round(v * 2) / 2 : Math.round(v * 100) / 100; }
+function medKey(o) { return (o.ped ? 'p_' : 'a_') + medHash(medNorm(o.t) + (o.mgkg ? '|' + o.mgkg : '')); }
+const MED_DX_STOP = new Set(['type','with','and','the','for','not','unspecified','stage','due','secondary','left','right','mild',
+  'moderate','severe','risk','high','low','acute','chronic','unspecified','without','other','site','ii','iii','etc']);
+function medDxTokens(dx) {
+  const out = [];
+  String(dx || '').toLowerCase().split(/[^a-z0-9]+/).forEach(w => {
+    if (w.length >= 3 && !/^\d+$/.test(w) && !MED_DX_STOP.has(w) && !out.includes(w)) out.push(w);
+  });
+  return out.slice(0, 10);
+}
+function medPatientCtx(p) {
+  const age = parseFloat(p.age);
+  const ped = p.admitType === 'newborn' || p.ageUnit === 'mo' || p.ward === 'Pedia' || (!isNaN(age) && age < 19);
+  let wt = parseFloat(p.weight);
+  if (!(wt > 0) && parseFloat(p.nbWeight) > 0) wt = parseFloat(p.nbWeight) / 1000;
+  return { ped, wt: wt > 0 ? wt : 0, dx: medDxTokens([p.admDx, p.dx].join(' ')) };
+}
+// one written order line → { t, ped, mgkg } to remember, or null for lines that aren't a medicine
+function medOrderFromLine(line, ctx) {
+  let t = String(line || '').replace(/^\s*—.*?:\s+/, '').replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '')
+    .replace(/^(?:therapeutics|meds?|medications?)\s*:\s*/i, '').replace(/[\s.;,]+$/, '').replace(/\s+/g, ' ').trim();
+  if (t.length < 5 || t.length > 160) return null;
+  if (/^(hold|discontinue|d\/c|dc|stop|omit|no more|continue|cont\.?|shift|switch|change|refer|monitor|for |may go|mgh|secure|admit|diet|ivf|npo)\b/i.test(t)) return null;
+  t = expandMeds(t);
+  const hit = findDrugIn(t);
+  const dose = rxAmount(hit ? t.slice(hit.i + hit.key.length) : t);
+  if (!hit && !(dose && /^[A-Za-z]/.test(t))) return null;
+  if (!hit && t.toLowerCase().indexOf(dose.text.toLowerCase()) < 3) return null;
+  if (ctx.ped && ctx.wt && dose && dose.u === 'mg' && dose.v > 0) {
+    const mgkg = medNiceMgKg(dose.v / ctx.wt);
+    const at = t.indexOf(dose.text);
+    if (mgkg > 0 && at >= 0) return { t: t.slice(0, at) + '{D}' + t.slice(at + dose.text.length), ped: true, mgkg };
+  }
+  return { t, ped: !!ctx.ped };
+}
+function medLinesOf(text) { return String(text || '').split('\n').map(x => x.trim()).filter(Boolean); }
+// remember the orders a patient got (on Save). One patient counts once per order, however often saved.
+function medLearn(pid, p, text) {
+  try {
+    if (!pid || !text) return;
+    const ctx = medPatientCtx(p);
+    const seen = new Set();
+    medLinesOf(text).forEach(line => {
+      const o = medOrderFromLine(line, ctx); if (!o) return;
+      const key = medKey(o); if (seen.has(key)) return; seen.add(key);
+      const cur = medOrdersDb[key] || {};
+      const isNewPt = !(cur.pts && cur.pts[pid]);
+      const upd = { t: o.t, ped: o.ped, last: Date.now() };
+      if (o.mgkg) upd.mgkg = o.mgkg;
+      const local = { ...upd, pts: { ...(cur.pts || {}), [pid]: true }, dx: { ...(cur.dx || {}) } };
+      ctx.dx.forEach(w => { local.dx[w] = true; });
+      // a line removed with × comes back only if a NEW patient is given it
+      if (cur.hidden && isNewPt) local.hidden = false;
+      medOrdersDb[key] = { ...cur, ...local };
+      saveLocalMedOrder(key, medOrdersDb[key]);
+      const fb = { ...upd, ['pts/' + pid]: true };
+      ctx.dx.forEach(w => { fb['dx/' + w] = true; });
+      if (cur.hidden && isNewPt) fb.hidden = false;
+      db.ref('medOrders/' + key).update(fb).catch(() => {});
+    });
+    medAcMinedSig = '';
+  } catch (e) { console.warn('medLearn', e); }
+}
+function medHideOrder(key, t, ped) {
+  medOrdersDb[key] = { ...(medOrdersDb[key] || {}), t, ped: !!ped, hidden: true };
+  saveLocalMedOrder(key, medOrdersDb[key]);
+  db.ref('medOrders/' + key).update({ t, ped: !!ped, hidden: true }).catch(() => {});
+}
+// orders on the patients admitted right now (cached until the census changes)
+let medAcMinedSig = '', medAcMined = [];
+function medMinedOrders() {
+  const ids = Object.keys(patients || {});
+  const sig = ids.length + ':' + ids.reduce((m, id) => Math.max(m, patients[id]?.updatedAt || 0, patients[id]?.round?.visitedAt || 0), 0);
+  if (sig === medAcMinedSig) return medAcMined;
+  const map = {};
+  ids.forEach(id => {
+    const p = patients[id]; if (!p) return;
+    const ctx = medPatientCtx(p);
+    [p.meds, p.admMeds, p.round?.pending?.orders].forEach(txt => medLinesOf(txt).forEach(line => {
+      const o = medOrderFromLine(line, ctx); if (!o) return;
+      const key = medKey(o);
+      if (!map[key]) map[key] = { ...o, pts: {}, dx: {} };
+      map[key].pts[id] = true;
+      ctx.dx.forEach(w => { map[key].dx[w] = true; });
+    }));
+  });
+  medAcMined = Object.entries(map).map(([key, o]) => ({ key, ...o }));
+  medAcMinedSig = sig;
+  return medAcMined;
+}
+// every name a drug goes by (generic, brand, shorthand) — so "azith", "combivent" or "ceftri" all find it
+let medAliasCache = null, medAliasIdx = null, medAliasText = new Map();
+function medAliasesFor(text) {
+  const idx = drugIndex();
+  if (medAliasIdx !== idx) { medAliasCache = null; medAliasIdx = idx; medAliasText = new Map(); }
+  if (medAliasText.has(text)) return medAliasText.get(text);
+  const r = medAliasesCompute(text); medAliasText.set(text, r); return r;
+}
+function medAliasesCompute(text) {
+  if (!medAliasCache) {
+    medAliasCache = new Map();
+    drugIndex().keys.forEach(([k, gen]) => { if (!medAliasCache.has(gen)) medAliasCache.set(gen, []); medAliasCache.get(gen).push(k); });
+  }
+  const hit = findDrugIn(text); if (!hit) return '';
+  const out = [...(medAliasCache.get(hit.gen) || [])];
+  Object.keys(ABX_ALIAS).forEach(k => { if (ABX_ALIAS[k].toLowerCase() === hit.gen.toLowerCase()) out.push(k); });
+  Object.keys(MED_ABBREV_MAP).forEach(k => { if ((lookupMedAbbrev(k) || '').toLowerCase().startsWith(hit.gen.toLowerCase())) out.push(k); });
+  return out.join(' ');
+}
+function medWords(s) { return String(s || '').toLowerCase().split(/[^a-z0-9.%]+/).filter(Boolean); }
+function medDoseFor(o, wt) {
+  if (!o.mgkg || !wt) return null;
+  let d = o.mgkg * wt;
+  d = d >= 100 ? Math.round(d / 5) * 5 : d >= 10 ? Math.round(d) : d >= 1 ? Math.round(d * 2) / 2 : Math.round(d * 100) / 100;
+  return d;
+}
+function medShownText(o, ctx) {
+  if (!o.t.includes('{D}')) return o.t;
+  const d = medDoseFor(o, ctx.wt);
+  return o.t.replace('{D}', d ? d + 'mg' : o.mgkg + ' mg/kg/dose');
+}
+function medCandidates(ctx) {
+  const all = new Map();
+  const add = (key, o, src) => {
+    const cur = all.get(key) || { key, t: o.t, ped: !!o.ped, mgkg: o.mgkg || 0, pts: {}, dx: {}, seed: false, last: 0 };
+    Object.assign(cur.pts, o.pts || {}); Object.assign(cur.dx, o.dx || {});
+    if (src === 'seed') cur.seed = true;
+    cur.last = Math.max(cur.last, o.last || 0);
+    all.set(key, cur);
+  };
+  if (!ctx.ped) MED_ORDER_SEEDS.forEach(([t, dx]) => {
+    const o = { t, ped: false, dx: Object.fromEntries(dx.split(/\s+/).filter(Boolean).map(w => [w, true])) };
+    add(medKey(o), o, 'seed');
+  });
+  Object.entries(medOrdersDb).forEach(([key, o]) => { if (o && o.t && !!o.ped === ctx.ped) add(key, o, 'db'); });
+  medMinedOrders().forEach(o => { if (!!o.ped === ctx.ped) add(o.key, o, 'ward'); });
+  return [...all.values()].filter(c => !medOrdersDb[c.key]?.hidden);
+}
+// the box being typed in → that patient's age / weight / diagnosis
+function medAcCtx(el) {
+  if (el.id === 'r-orders') {
+    const p = patients[document.getElementById('rounds-id').value] || {};
+    return medPatientCtx({ ...p, dx: document.getElementById('r-dx').value || p.dx });
+  }
+  const v = id => document.getElementById(id)?.value || '';
+  return medPatientCtx({ age: v('f-age'), ageUnit: v('f-age-unit'), admitType: currentAdmitType, ward: v('f-ward'),
+    weight: v('f-weight'), nbWeight: v('f-nbWeight'), admDx: v('f-admDx'), dx: v('f-dx') });
+}
+// the line the caret is on: [start, end, prefix kept (stamp / bullet), the typed text before the caret]
+function medAcLine(el) {
+  const v = el.value, pos = el.selectionStart;
+  const start = v.lastIndexOf('\n', pos - 1) + 1;
+  let end = v.indexOf('\n', pos); if (end < 0) end = v.length;
+  const line = v.slice(start, end);
+  const pm = line.match(/^(\s*—.*?:\s+|\s*(?:\d+[.)]|[-*•])\s*)/);
+  const prefix = pm ? pm[0] : '';
+  return { start, end, prefix, typed: v.slice(start + prefix.length, pos), whole: line.slice(prefix.length) };
+}
+let medAc = { el: null, items: [], idx: -1, dismissed: '' };
+function medAcList(el) {
+  let box = document.getElementById('medac-' + el.id);
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'medac-' + el.id; box.className = 'med-ac-list'; box.style.display = 'none';
+    el.parentNode.classList.add('med-ac');
+    el.parentNode.appendChild(box);
+  }
+  box.style.top = (el.offsetTop + el.offsetHeight) + 'px';
+  return box;
+}
+function medAcHide(el) {
+  const box = el && document.getElementById('medac-' + el.id);
+  if (box) box.style.display = 'none';
+  medAc.items = []; medAc.idx = -1;
+}
+function medAcUpdate(el) {
+  const ln = medAcLine(el);
+  const q = ln.typed.trim();
+  if (q.length < 2 || el.selectionStart !== el.selectionEnd || medAc.dismissed === ln.start + ':' + q.split(/\s+/)[0]) { medAcHide(el); return; }
+  const ctx = medAcCtx(el);
+  const qWords = medWords(q), qExp = medWords(expandMeds(q));
+  const whole = medNorm(ln.whole);
+  const scored = [];
+  medCandidates(ctx).forEach(c => {
+    const shown = medShownText(c, ctx);
+    if (medNorm(shown) === whole) return;
+    const words = medWords(shown + ' ' + medAliasesFor(shown));
+    const ok = ws => ws.length && ws.every(w => words.some(x => x.startsWith(w)));
+    if (!ok(qWords) && !ok(qExp)) return;
+    const n = Object.keys(c.pts).length;
+    const dxHit = ctx.dx.filter(w => c.dx[w]).length;
+    scored.push({ c, shown, n, dxHit, score: n + (dxHit ? 3 + dxHit : 0) + (c.seed ? 0.5 : 0) + (c.last ? Math.min(1, c.last / Date.now()) * 0.01 : 0) });
+  });
+  scored.sort((a, b) => b.score - a.score || a.shown.localeCompare(b.shown));
+  medAc.el = el; medAc.items = scored.slice(0, 7); medAc.idx = -1;
+  const box = medAcList(el);
+  if (!medAc.items.length) { box.style.display = 'none'; return; }
+  box.innerHTML = medAc.items.map((s, i) => {
+    const c = s.c;
+    const sub = [
+      c.mgkg ? (ctx.wt ? `${c.mgkg} mg/kg/dose × ${ctx.wt} kg` : `${c.mgkg} mg/kg/dose — enter the weight to get the dose`) : '',
+      s.n ? `ordered for ${s.n} patient${s.n > 1 ? 's' : ''}` : c.seed ? 'common order' : '',
+      s.dxHit ? 'matches the diagnosis' : ''
+    ].filter(Boolean).join(' · ');
+    return `<div class="med-ac-item" data-i="${i}" onpointerdown="event.preventDefault()" onclick="medAcPick(${i})">
+      <span class="med-ac-text">${esc(s.shown)}${sub ? `<span class="med-ac-sub">${esc(sub)}</span>` : ''}</span>
+      ${c.ped ? '<span class="med-ac-tag ped">Pedia</span>' : ''}
+      <button type="button" class="med-ac-x" tabindex="-1" title="Remove this line from the suggestions (for everyone)" onpointerdown="event.preventDefault()" onclick="event.stopPropagation();medAcRemove(${i})">×</button>
+    </div>`;
+  }).join('') + '<div class="med-ac-hint">Tab = use the top one · ↑↓ then Enter · Esc = close · × = remove a wrong line</div>';
+  box.style.display = '';
+}
+function medAcMark() {
+  const box = medAc.el && document.getElementById('medac-' + medAc.el.id); if (!box) return;
+  box.querySelectorAll('.med-ac-item').forEach(x => x.classList.toggle('on', +x.dataset.i === medAc.idx));
+  box.querySelector('.med-ac-item.on')?.scrollIntoView({ block: 'nearest' });
+}
+function medAcRemove(i) {
+  const s = medAc.items[i]; if (!s) return;
+  medHideOrder(s.c.key, s.c.t, s.c.ped);
+  showToast('🗑️ Removed from the suggestions', 1500);
+  if (medAc.el) { medAc.el.focus(); medAcUpdate(medAc.el); }
+}
+function medReplaceRange(el, start, end, text) {
+  el.focus();
+  el.setSelectionRange(start, end);
+  // insertText keeps Ctrl+Z working; setRangeText is the fallback
+  let ok = false;
+  try { ok = document.execCommand('insertText', false, text); } catch (e) {}
+  if (!ok) { el.setRangeText(text, start, end, 'end'); el.dispatchEvent(new Event('input', { bubbles: true })); }
+}
+function medAcPick(i) {
+  const el = medAc.el, s = medAc.items[i]; if (!el || !s) return;
+  const ln = medAcLine(el);
+  const isLast = ln.end >= el.value.length;
+  medAcHide(el);
+  medReplaceRange(el, ln.start + ln.prefix.length, ln.end, s.shown + (isLast ? '\n' : ''));
+  if (!isLast) { const p = ln.start + ln.prefix.length + s.shown.length; el.setSelectionRange(p, p); }
+  medAcHide(el);
+  medAutoTrack(el.id === 'r-orders' ? 'r' : 'f', s.shown);
+}
+// picking an antibiotic (or any tracked med: antifungal, antiviral, anti-TB) starts its tracker
+function medAutoTrack(px, text) {
+  const sug = abxSuggestions(px);
+  const names = new Set();
+  text.split(/[^A-Za-z0-9-]+/).forEach(w => { const n = ABX_ALIAS[w.toLowerCase()] || ABX_ALIAS[w.toLowerCase().replace(/-/g, '')]; if (n) names.add(n); });
+  const started = [];
+  sug.starts.forEach(m => { if (names.has(m.name)) { currentAbx['abx_' + uid()] = m; started.push(m.name); } });
+  if (started.length) { renderAbxEditor(px); showToast('💊 Tracking ' + started.join(', '), 1800); }
+}
+// "Ceftri " → "Ceftriaxone " as soon as the word is finished (space, comma or Enter)
+function medAutoExpand(el, e) {
+  if (!e || !(e.inputType === 'insertText' && /^[\s,;]$/.test(e.data || '')) && e.inputType !== 'insertLineBreak') return;
+  const pos = el.selectionStart;
+  const before = el.value.slice(0, pos - 1);
+  const m = before.match(/([A-Za-z][A-Za-z0-9]*)$/); if (!m) return;
+  const full = lookupMedAbbrev(m[1].toLowerCase());
+  if (!full || full.toLowerCase() === m[1].toLowerCase()) return;
+  // skip "(NAC)" written right after its own full name
+  if (/\(\s*$/.test(before.slice(0, before.length - m[1].length))) return;
+  const start = pos - 1 - m[1].length;
+  medReplaceRange(el, start, pos - 1, full);
+  const np = start + full.length + 1;
+  el.setSelectionRange(np, np);
+}
+function initMedAutocomplete() {
+  ['f-meds', 'r-orders'].forEach(id => {
+    const el = document.getElementById(id); if (!el || el.dataset.medac) return;
+    el.dataset.medac = '1';
+    el.setAttribute('autocomplete', 'off');
+    let expanding = false;
+    el.addEventListener('input', e => {
+      if (!expanding) { expanding = true; try { medAutoExpand(el, e); } finally { expanding = false; } }
+      medAcUpdate(el);
+    });
+    el.addEventListener('click', () => medAcUpdate(el));
+    el.addEventListener('keydown', e => {
+      const box = document.getElementById('medac-' + id);
+      const open = box && box.style.display !== 'none' && medAc.items.length && medAc.el === el;
+      if (!open) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); medAc.idx = (medAc.idx + 1) % medAc.items.length; medAcMark(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); medAc.idx = medAc.idx <= 0 ? medAc.items.length - 1 : medAc.idx - 1; medAcMark(); }
+      else if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); medAcPick(medAc.idx >= 0 ? medAc.idx : 0); }
+      else if (e.key === 'Enter' && medAc.idx >= 0) { e.preventDefault(); medAcPick(medAc.idx); }
+      else if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation();
+        const ln = medAcLine(el); medAc.dismissed = ln.start + ':' + ln.typed.trim().split(/\s+/)[0];
+        medAcHide(el);
+      }
+    });
+    el.addEventListener('keyup', e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') medAcUpdate(el); });
+    el.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== el) medAcHide(el); }, 150));
+  });
 }
 
 /* ===== MED ABBREVIATIONS — viewable by all staff, editable by Dr. Kim Jakosalem only ===== */
@@ -2064,8 +2455,10 @@ function renderLabsPicker() {
     Object.values(groups).forEach(list => list.sort(labNameCompare));
     let html = LAB_CATEGORY_ORDER.filter(cat => groups[cat]?.length).map(cat => {
       const nChecked = groups[cat].filter(n => currentLabsPending.includes(n)).length;
-      // open when: the user opened it, it already has an ordered lab, or a search is filtering
-      const open = !!labCatOpen[cat] || nChecked > 0 || !!search;
+      // open when the user opened it or a search is filtering — NOT just because a lab in it is
+      // ordered (the "N ordered" badge shows that, and the pending chips below list them), or a
+      // patient with many pending labs turns the form into one long page
+      const open = !!labCatOpen[cat] || !!search;
       return `
       <div class="lab-category${open?' open':''}">
         <button type="button" class="lab-category-title" data-cat="${esc(cat)}" onclick="toggleLabCategory(this.dataset.cat)">
@@ -2301,6 +2694,20 @@ function renderDxPicker(fieldId) {
   const dxSortKey = s => { const i = s.indexOf('—'); return (i>=0 ? s.slice(i+1) : s).trim().toLowerCase(); };
   const names = [...commonDxList].sort((a,b) => dxSortKey(a).localeCompare(dxSortKey(b)));
   const filtered = search ? names.filter(n => n.toLowerCase().includes(search)) : names;
+  // the full ICD-10 list stays folded away (it made every form long) — it shows while a search is
+  // typed, or after "▸ Show ICD-10 list" is clicked
+  let tg = document.getElementById('dxtoggle-' + fieldId);
+  if (!tg) {
+    tg = document.createElement('button');
+    tg.type = 'button'; tg.className = 'dx-toggle'; tg.id = 'dxtoggle-' + fieldId; tg.tabIndex = -1;
+    tg.onclick = () => { dxListOpen[fieldId] = !dxListOpen[fieldId]; renderDxPicker(fieldId); };
+    listEl.parentNode.insertBefore(tg, listEl);
+  }
+  const show = !!search || !!dxListOpen[fieldId];
+  listEl.style.display = show ? '' : 'none';
+  tg.style.display = search ? 'none' : '';
+  tg.textContent = dxListOpen[fieldId] ? '▾ Hide ICD-10 list' : `▸ Show ICD-10 list (${names.length})`;
+  if (!show) return;
   let html = filtered.map(n =>
     `<button type="button" class="dx-chip" data-dx="${esc(n)}" onclick="insertDx('${fieldId}', this.dataset.dx)">${esc(n)}</button>`
   ).join('');
@@ -2310,9 +2717,11 @@ function renderDxPicker(fieldId) {
   }
   listEl.innerHTML = html || '<div style="font-size:12px;color:var(--text3);font-style:italic">No matches — type to add a new one.</div>';
 }
+const dxListOpen = {};
 function resetDxPicker(fieldId) {
   const s = document.getElementById('dxsearch-' + fieldId);
   if (s) s.value = '';
+  dxListOpen[fieldId] = false;
   renderDxPicker(fieldId);
 }
 function insertDx(fieldId, value) {
@@ -2359,6 +2768,7 @@ const firebaseConfig = {
 };
 
 window.addEventListener('load', () => {
+  initMedAutocomplete();
   try {
     firebase.initializeApp(firebaseConfig);
     db = firebase.database();
@@ -2433,8 +2843,10 @@ function startCensus() {
   db.ref('.info/connected').on('value', snap => {
     setConn(snap.val(), snap.val() ? 'Live — synced' : 'Reconnecting...');
   });
-  db.ref('doctorLicenses').on('value', snap => { doctorLicenses = snap.val() || {}; }, () => {});
+  db.ref('doctorLicenses').on('value', snap => { doctorLicenses = { ...localLicenses(), ...(snap.val() || {}) }; },
+    err => { console.warn('doctorLicenses not readable — using this browser\'s saved numbers', err); doctorLicenses = localLicenses(); });
   db.ref('drugDb').on('value', snap => { customDrugs = snap.val() || {}; drugIndexCache = null; }, () => {});
+  watchMedOrders();
   db.ref('medAbbrev').on('value', snap => {
     customMedAbbrev = snap.val() || {};
     if (document.getElementById('medabbrev-modal').classList.contains('open')) renderMedAbbrevList();
@@ -2774,6 +3186,10 @@ function openRoundsModal(id) {
   const split = pend.sx !== undefined || pend.signs !== undefined;
   document.getElementById('r-sx').value = split ? (pend.sx || '') : (pend.ss || '');
   document.getElementById('r-signs').value = split ? (pend.signs || '') : '';
+  // faded hint = what was found last time (not instructions), so the doctor sees what to re-check
+  const prev = roundsPrevFindings(p);
+  document.getElementById('r-sx').placeholder = prev.sx ? 'Last: ' + prev.sx : 'e.g. No more fever, still with productive cough...';
+  document.getElementById('r-signs').placeholder = prev.signs ? 'Last: ' + prev.signs : 'e.g. BP 120/80, T 37.1, (+) crackles R base...';
   // Diagnosis/Assessment is a running working dx, not an append log — default to the current
   // value (or the in-progress pending edit, or the admitting dx if nothing's been set yet)
   document.getElementById('r-dx').value = pend.dx || p.dx || p.admDx || '';
@@ -2792,6 +3208,15 @@ function openRoundsModal(id) {
   initAbxEditor('r', p.abx);
   resetDxPicker('r-dx');
   scrollModalTop('rounds-modal');
+}
+// last charted Symptoms / Signs: the S and O of the last round (kept separately since this
+// version), else the newest Signs & Symptoms log entry, else the admission complaint / PE
+function roundsPrevFindings(p) {
+  const one = v => String(v || '').split('\n').map(x => x.trim()).filter(Boolean).join('; ');
+  const sx = one(p.lastSx) || one(p.lastSigns ? '' : latestLogEntry(p.ss)) || one(p.cc);
+  const signs = one(p.lastSigns) || one(p.pe);
+  const cut = v => v.length > 160 ? v.slice(0, 157) + '…' : v;
+  return { sx: cut(sx), signs: cut(signs) };
 }
 function closeRoundsModal() { document.getElementById('rounds-modal').classList.remove('open'); }
 
@@ -4059,8 +4484,12 @@ function rxDays(t) {
 function rxDoseCount(t) { const m = t.match(/\bx\s*(\d+)\s*doses?\b/); return m ? +m[1] : null; }
 const RX_NUM_WORDS = { '½': 0.5, 'half': 0.5, 'one': 1, 'two': 2, 'three': 3, 'four': 4 };
 function rxUnitsPerDose(t, entry, dose) {
-  const m = t.match(/(\d+(?:\.\d+)?|½|half|one|two|three|four)\s*(tabs?|tablets?|caps?|capsules?|nebules?|nebs?|amps?|ampules?|ampoules?|vials?|sachets?|bottles?|pcs?|pieces?)\b/);
-  if (m) return RX_NUM_WORDS[m[1]] ?? parseFloat(m[1]);
+  const m = t.match(/(\d+\s*\/\s*\d+|\d+(?:\.\d+)?|½|half|one|two|three|four)\s*(tabs?|tablets?|caps?|capsules?|nebules?|nebs?|amps?|ampules?|ampoules?|vials?|sachets?|bottles?|pcs?|pieces?)\b/);
+  if (m) {
+    const fr = m[1].match(/^(\d+)\s*\/\s*(\d+)$/);   // "1/2 tab" = half a tablet, not 2
+    if (fr) return +fr[2] ? +fr[1] / +fr[2] : 1;
+    return RX_NUM_WORDS[m[1]] ?? parseFloat(m[1]);
+  }
   const str = rxAmount(entry?.s);
   if (dose && str && dose.u === str.u && str.v > 0) return dose.v / str.v;
   return 1;
@@ -4092,7 +4521,7 @@ function rxQty(calc, defDays) {
   const per = calc.perDose || 1;
   if (calc.doseCount) return Math.ceil(per * calc.doseCount - 1e-9);
   if (calc.freq === 'once' || (calc.freq == null && !calc.days)) return Math.max(1, Math.ceil(per - 1e-9));
-  const doses = (calc.freq || 1) * (calc.days || defDays);
+  const doses = (calc.freq || 1) * (calc.days || (calc.prn ? 1 : defDays));
   return Math.max(1, Math.ceil(per * doses - 1e-9));
 }
 // IV fluid: bottles for one day of the ordered rate (a bottle "to run for 8 hours" = 1)
@@ -4110,6 +4539,25 @@ function rxSigFrom(text, key) {
   const i = wordIndex(text.toLowerCase(), key);
   let rest = i >= 0 ? (text.slice(0, i) + ' ' + text.slice(i + key.length)) : text;
   return rest.replace(/\s+/g, ' ').replace(/^[\s,;:.\-–]+|[\s,;:.\-–]+$/g, '').replace(/^\([^)]*\)\s*/, '').trim();
+}
+// Tablets / capsules / sachets: the sig says how many to take, not the strength —
+// "Rebamipide 100mg cap PO tid" → "1 cap PO tid", "Paracetamol 500mg tab q4h prn" → "1 tab PO q4h prn"
+const RX_ORAL_UNIT = { Tablet: 'tab', Capsule: 'cap', Sachet: 'sachet' };
+function rxUnitsText(n) {
+  n = +n || 1;
+  return n === 0.5 ? '½' : Number.isInteger(n) ? String(n) : String(+n.toFixed(2));
+}
+function rxOralSig(sig, form, perDose) {
+  const unit = RX_ORAL_UNIT[form]; if (!unit) return sig;
+  let rest = String(sig || '')
+    .replace(/(\d),(\d{3})/g, '$1$2')
+    .replace(/(\d+(?:\.\d+)?)\s*(mg|gm|g|mcg|ug|µg|iu|units?|meq)(?![a-z])\s*(\/\s*(tabs?|caps?|tablets?|capsules?))?/gi, ' ')
+    .replace(/(\b\d+\s*\/\s*\d+|\b\d+(?:\.\d+)?|½|\bhalf|\bone|\btwo|\bthree|\bfour)?\s*\b(tabs?|tablets?|caps?|capsules?|sachets?)\b\.?/gi, ' ')
+    .replace(/\s+/g, ' ').replace(/^[\s,;:.\-–]+/, '').trim();
+  const n = +perDose || 1;
+  const count = `${rxUnitsText(n)} ${unit}${n > 1 ? 's' : ''}`;
+  const hasRoute = /\b(po|p\.o\.?|orally|per orem|sl|sublingual|per ngt|via ngt|ngt|chewable|chew)\b/i.test(rest);
+  return [count, hasRoute ? '' : 'PO', rest].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
 }
 let rxSeq = 0;
 function rxItem(o) { return { id: ++rxSeq, on: true, label: '', qty: '', sig: '', note: '', s2: false, auto: true, calc: null, src: '', ...o }; }
@@ -4130,9 +4578,28 @@ function parseRxLine(rawLine) {
   if (!hit) { hit = findDrugIn(line); text = line; }
   const low = text.toLowerCase();
   if (!hit) {
-    // not in the drug list — offer it (unticked) only if it reads like a medicine order (it has a dose)
-    if (!rxAmount(line)) return [];
-    return [rxItem({ on: false, label: line, note: 'Not in the drug list — check the name, tick to print as typed', src: rawLine, auto: false })];
+    // not in the drug list — offer it (unticked) only if it reads like a medicine order (it has a dose).
+    // Still split it the usual way: "Rebamipide 100mg cap PO tid" → item "Rebamipide 100mg cap",
+    // sig "1 cap PO tid", and a quantity when it's a tablet/capsule with a frequency
+    const dose = rxAmount(line);
+    if (!dose) return [];
+    const at = line.toLowerCase().indexOf(dose.text.toLowerCase());
+    const name = line.slice(0, at).replace(/[\s,;:\-–]+$/, '').trim();
+    const after = line.slice(at + dose.text.length);
+    const lowAfter = after.toLowerCase();
+    const form = rxExplicitForm(lowAfter) || (rxRouteClass(lowAfter) === 'oral' ? 'Tablet' : '');
+    const note = 'Not in the drug list — check the name, tick to print as typed';
+    if (!name) return [rxItem({ on: false, label: line, note, src: rawLine, auto: false })];
+    const label = [name, dose.text.replace(/\s+/g, ''), RX_FORM_PRINT[form] || ''].filter(Boolean).join(' ');
+    let sig = after.replace(/^[\s,;:.\-–]+/, '').trim();
+    let calc = null;
+    if (RX_ORAL_UNIT[form]) {
+      const per = rxUnitsPerDose(lowAfter, null, null);
+      sig = rxOralSig(after, form, per);
+      calc = { entry: { g: name, s: dose.text, f: form }, perDose: per, freq: rxFreq(lowAfter), days: rxDays(lowAfter),
+               doseCount: rxDoseCount(lowAfter), prn: /\bprn\b/.test(lowAfter) && !rxDays(lowAfter) };
+    }
+    return [rxItem({ on: false, label, sig, note, src: rawLine, calc, auto: !!calc })];
   }
   const group = drugIndex().groups.get(hit.gen) || [];
   // ---- IV fluids: bottles for one day, plus anything added to the bottle ----
@@ -4165,12 +4632,17 @@ function parseRxLine(rawLine) {
     return [rxItem({ label: [hit.gen, dose?.text].filter(Boolean).join(' '), sig: rxSigFrom(text, hit.key), src: rawLine, auto: false,
       note: `This form of ${hit.gen} isn't in the drug list yet — check the item and quantity` })];
   }
+  const isPrn = /\bprn\b/.test(low);
   const calc = { entry, perDose: rxUnitsPerDose(low, entry, dose), freq: rxFreq(low), days: rxDays(low), doseCount: rxDoseCount(low) };
-  const it = rxItem({ label: drugLabel(entry), sig: rxSigFrom(text, hit.key), src: rawLine, calc, s2: entry.s2 });
+  // PRN with no stated duration: buy one day's worth by default
+  calc.prn = isPrn && !calc.days && !calc.doseCount;
+  let sig = rxSigFrom(text, hit.key);
+  if (RX_ORAL_UNIT[entry.f]) sig = rxOralSig(sig, entry.f, calc.perDose);
+  const it = rxItem({ label: drugLabel(entry), sig, src: rawLine, calc, s2: entry.s2 });
   if (entry.s2) { it.on = false; it.note = 'S2 drug — needs the yellow prescription; write it by hand'; }
   else if (entry.free) { it.on = false; it.info = 'Free from DOH — tick only if the patient has to buy it'; }
   else if (continued) { it.on = false; it.note = 'Continued order — tick if the patient still needs to buy it'; }
-  else if (/\bprn\b/.test(low) && calc.freq && calc.freq !== 'once') it.note = 'PRN — counted as if every dose is given; lower it if needed';
+  else if (calc.prn && calc.freq && calc.freq !== 'once') it.info = 'PRN — enough for 1 day; raise it if the patient needs more';
   return [it];
 }
 function parseRxText(text) {
@@ -4180,9 +4652,12 @@ function parseRxText(text) {
 
 /* ---- Rx window ---- */
 let rxItems = [], rxPatient = null;
-function ptrOf(name) { return (name && doctorLicenses[licKey(name) + '__ptr']) || ''; }
+function ptrOf(name) { return (name && (doctorLicenses[licKey(name) + '__ptr'] || localLicenses()[licKey(name) + '__ptr'])) || ''; }
 async function savePtr(name, ptr) {
-  if (!name || !ptr || ptr === ptrOf(name)) return;
+  ptr = String(ptr || '').trim();
+  if (!name || !ptr) return;
+  rememberLicenseLocal(licKey(name) + '__ptr', ptr);
+  if (ptr === doctorLicenses[licKey(name) + '__ptr']) return;
   doctorLicenses[licKey(name) + '__ptr'] = ptr;
   try { await db.ref('doctorLicenses/' + licKey(name) + '__ptr').set(ptr); }
   catch (e) { showToast('⚠️ PTR No. printed but could not be saved for next time'); }
@@ -4707,17 +5182,21 @@ function historyIhomisLines(h) {
   IHOMIS_HIST_FIELDS.forEach(([k, lbl]) => {
     const v = String(h[k] || '').trim(); if (!v) return;
     const text = expandMeds(`${lbl}: ${k === 'pe' ? v : joinFieldLines(v)}`);
-    out.push(...textToIhomisLines(k === 'pe' ? text : text.replace(/\n/g, ' '), 'History', Infinity));
+    // the PE goes into its own iHOMIS tab, so it gets its own heading
+    out.push(...textToIhomisLines(k === 'pe' ? text : text.replace(/\n/g, ' '), k === 'pe' ? 'Physical Examination' : 'History', Infinity));
   });
   return out;
 }
 function buildIhomisLines(d) {
   const dx = joinFieldLines(d.admDx || d.dx || '');
-  // a delivered mother's postpartum order is a new order, not an admission — no history again
+  // a delivered mother's postpartum order is a new order, not an admission — no history again.
+  // The Admitting Diagnosis has its own heading: it goes into the iHOMIS ADMITTING tab (just the
+  // diagnosis, no label), and it is ALSO an order line before Diet in the Doctor's Order (Course in
+  // the Wards), as on the printed order.
   const hist = [...(d.postpartumOnly ? [] : historyIhomisLines(d)),
-                ...(dx ? textToIhomisLines('Admitting Diagnosis: ' + dx, d.postpartumOnly ? 'Diagnosis' : 'History') : [])];
-  // the Admitting Diagnosis is copied once, with the history — not again inside the orders
-  return [...hist, ...textToIhomisLines(doctorsOrderLines({ ...d, admDx: '' }).join('\n'), hist.length ? "Doctor's Order" : '')];
+                ...(dx ? (d.postpartumOnly ? textToIhomisLines('Admitting Diagnosis: ' + dx, 'Diagnosis')
+                                           : textToIhomisLines(dx, 'Admitting Diagnosis')) : [])];
+  return [...hist, ...textToIhomisLines(doctorsOrderLines({ ...d, admDx: dx }).join('\n'), hist.length ? "Doctor's Order" : '')];
 }
 
 function showIhomisLines(lines, title) {
@@ -4848,6 +5327,7 @@ async function saveRoundsNotes() {
   if (p.round?.chartedAt) round.chartedAt = p.round.chartedAt;
   if (p.round?.fresh) round.fresh = p.round.fresh;   // keep this round's highlights through a re-chart
   await db.ref('patients/'+id+'/round').set(round);
+  medLearn(id, { ...p, dx: pending.dx || p.dx }, pending.orders);
   showToast('Notes saved — chart in IHOMIS, then mark Charted');
 }
 
@@ -4874,6 +5354,9 @@ function chartUpdate(p) {
     if (nv && nv !== (p[k]||'').trim()) fresh[k] = true;
     else if (prev[k]) fresh[k] = prev[k];
   });
+  // remember this round's S and O on their own (the ss log merges them) — next round's hints
+  if ((pend.sx || '').trim()) upd.lastSx = pend.sx.trim();
+  if ((pend.signs || '').trim()) upd.lastSigns = pend.signs.trim();
   upd.round = { status:'charted', chartedAt: Date.now(), fresh };
   return upd;
 }
@@ -5443,9 +5926,14 @@ function updateStats(all) {
 /* ===== MODALS ===== */
 // The modal body keeps whatever scroll position the last patient's form was left at, so a fresh
 // Admit/Edit opened halfway down the chart. Always start at the top.
+// (the scrolling box is .modal itself — .modal-body never scrolls — so reset all three, and again
+// after the browser lays the form out, in case a field's focus/resize scrolled it)
 function scrollModalTop(modalId) {
-  const body = document.querySelector('#' + modalId + ' .modal-body');
-  if (body) body.scrollTop = 0;
+  const reset = () => document.querySelectorAll('#' + modalId + ', #' + modalId + ' .modal, #' + modalId + ' .modal-body')
+    .forEach(el => { el.scrollTop = 0; });
+  reset();
+  requestAnimationFrame(reset);
+  setTimeout(reset, 60);
 }
 function openAdmitModal() {
   document.getElementById('modal-title').textContent = 'Admit New Patient';
@@ -5723,6 +6211,7 @@ async function savePatientNow() {
     ADMIT_ORDER_SNAPSHOT_PAIRS.forEach(([,snap]) => { if (old[snap]) data[snap] = old[snap]; });
   }
   await db.ref('patients/'+id).set(data);
+  medLearn(id, data, data.meds);
   if (data.motherId) await syncMotherDx(data.motherId, id, data);
   if (existingId) {
     closeModal();
