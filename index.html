@@ -4228,6 +4228,7 @@ const DRUG_DB_BASE = [
   ['Multivitamins + Minerals', 'Enervon', 'Tablet', '', 'Vitamin'],
   ['Fluconazole', 'Diflucan', 'Capsule', '150 mg', 'Antifungal'],
   ['Acyclovir', 'Zovirax', 'Tablet', '400 mg', 'Antiviral'],
+  ['Mupirocin', 'Bactroban', 'Ointment', '2%', 'Antibiotic (topical)'],
   // ---- inpatient: antibiotics ----
   ['Ceftriaxone', 'Rocephin', 'Vial', '1 g', 'Antibiotic'],
   ['Cefuroxime', 'Zinacef', 'Vial', '750 mg', 'Antibiotic'],
@@ -4553,7 +4554,7 @@ function rxOralSig(sig, form, perDose) {
   let rest = String(sig || '')
     .replace(/(\d),(\d{3})/g, '$1$2')
     .replace(/(\d+(?:\.\d+)?)\s*(mg|gm|g|mcg|ug|µg|iu|units?|meq)(?![a-z])\s*(\/\s*(tabs?|caps?|tablets?|capsules?))?/gi, ' ')
-    .replace(/(\b\d+\s*\/\s*\d+|\b\d+(?:\.\d+)?|½|\bhalf|\bone|\btwo|\bthree|\bfour)?\s*\b(tabs?|tablets?|caps?|capsules?|sachets?)\b\.?/gi, ' ')
+    .replace(/(\b\d+\s*\/\s*\d+|\b\d+(?:\.\d+)?|½|\bhalf|\bone|\btwo|\bthree|\bfour)?\s*(?<![a-z])(tabs?|tablets?|caps?|capsules?|sachets?)\b\.?/gi, ' ')
     .replace(/\s+/g, ' ').replace(/^[\s,;:.\-–]+/, '').trim();
   const n = +perDose || 1;
   const count = `${rxUnitsText(n)} ${unit}${n > 1 ? 's' : ''}`;
@@ -4564,7 +4565,7 @@ let rxSeq = 0;
 function rxItem(o) { return { id: ++rxSeq, on: true, label: '', qty: '', sig: '', note: '', s2: false, auto: true, calc: null, src: '', ...o }; }
 
 // one order line → Rx items ([] when the line orders nothing to buy)
-function parseRxLine(rawLine) {
+function parseRxLine(rawLine, depth) {
   let line = String(rawLine || '').trim()
     .replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '')
     .replace(/^(?:therapeutics|meds?|medications?|ivf|iv fluids?)\s*:\s*/i, '').trim();
@@ -4624,6 +4625,9 @@ function parseRxLine(rawLine) {
     });
     return items;
   }
+  // ---- combinations: "Telmisartan 40mg + Amlodipine 5mg 1 tab OD", "Losartan/HCTZ", two meds on one line ----
+  const combo = rxComboItems(text, rawLine, depth);
+  if (combo) return combo;
   // ---- medicines ----
   const after = text.slice(hit.i + hit.key.length);
   const dose = rxAmount(after);
@@ -4639,6 +4643,8 @@ function parseRxLine(rawLine) {
   calc.prn = isPrn && !calc.days && !calc.doseCount;
   let sig = rxSigFrom(text, hit.key);
   if (RX_ORAL_UNIT[entry.f]) sig = rxOralSig(sig, entry.f, calc.perDose);
+  // the item already says "ointment" / "cream" — the sig starts at the instruction ("apply to lesions TID")
+  else if (FORM_CLASS[entry.f] === 'topical') sig = sig.replace(/^(?:\d+(?:\.\d+)?\s*%\s*)?(?:eye\s+)?(?:oint(?:ment)?|cream|drops?)\b\.?\s*/i, '');
   const it = rxItem({ label: drugLabel(entry), sig, src: rawLine, calc, s2: entry.s2 });
   if (entry.s2) { it.on = false; it.note = 'S2 drug — needs the yellow prescription; write it by hand'; }
   else if (entry.free) { it.on = false; it.info = 'Free from DOH — tick only if the patient has to buy it'; }
@@ -4646,9 +4652,128 @@ function parseRxLine(rawLine) {
   else if (calc.prn && calc.freq && calc.freq !== 'once') it.info = 'PRN — enough for 1 day; raise it if the patient needs more';
   return [it];
 }
+/* ---- Combination drugs ----
+   A line naming two or more drugs joined by "+" (or "/" when a drug name follows) is either
+   - two separate medicines, when the first part has its own sig ("Losartan 50mg 1 tab OD + Amlodipine 5mg 1 tab OD")
+     → each part is read on its own;
+   - a combination the drug list carries under one name ("Amoxicillin + Clavulanic acid 625mg" = Co-amoxiclav)
+     → read as that drug;
+   - otherwise a fixed-dose combination tablet ("Telmisartan 40 mg + Amlodipine 5 mg 1 tab OD (Twynsta)")
+     → ONE item "Telmisartan + Amlodipine 40 mg/5 mg tab (Twynsta)", sig "1 tab PO OD", counted like any tablet. */
+const RX_COMBO_MAP = {
+  'amoxicillin+clavulanic acid': 'Co-amoxiclav', 'amoxicillin+clavulanate': 'Co-amoxiclav', 'amoxicillin+clavulanate potassium': 'Co-amoxiclav',
+  'ampicillin+sulbactam': 'Ampicillin-Sulbactam', 'piperacillin+tazobactam': 'Piperacillin-Tazobactam',
+  'sulfamethoxazole+trimethoprim': 'Cotrimoxazole'
+};
+function rxComboKey(names) { return names.map(n => String(n).toLowerCase().replace(/\s+/g, ' ').trim()).filter(Boolean).sort().join('+'); }
+function rxComboTarget(names) {
+  const k = rxComboKey(names);
+  if (RX_COMBO_MAP[k]) return RX_COMBO_MAP[k];
+  for (const g of drugIndex().groups.keys()) if (/\s\+\s/.test(g) && rxComboKey(g.split(/\s*\+\s*/)) === k) return g;
+  return null;
+}
+// split on "+" always, on "/" only when a drug name follows ("Losartan/HCTZ", not "5mg/tab" or "40/5 mg")
+function rxSplitCombo(text) {
+  const parts = [], re = /\s*(\+|\/)\s*/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m[1] === '/') { const h = findDrugIn(text.slice(re.lastIndex)); if (!h || h.i !== 0) continue; }
+    parts.push(text.slice(last, m.index)); last = re.lastIndex;
+  }
+  parts.push(text.slice(last));
+  return parts.map(x => x.trim()).filter(Boolean);
+}
+const RX_DOSE_AT_START = /^\s*(\d+(?:\.\d+)?)\s*(mg|gm|g|mcg|ug|µg|iu|units?|meq)(?![a-z])(?:\s*\/\s*\d*\s*(?:tabs?|caps?|tablets?|capsules?)\b)?/i;
+const RX_NAME_STOP = /\b(od|bid|tid|qid|q\d+\w*|po|iv|ivtt|im|sc|prn|hs|qhs|stat|tabs?|tablets?|caps?|capsules?|nebs?|nebules?|sachets?|x)\b/i;
+function rxDoseText(n, u) { return n + ' ' + (u.toLowerCase() === 'gm' ? 'g' : u.toLowerCase().replace(/^units?$/, 'units')); }
+function rxComboParts(seg) {
+  const h = findDrugIn(seg);
+  let name, gen = null, rest;
+  if (h && h.i === 0) { gen = h.gen; name = h.gen; rest = seg.slice(h.key.length); }
+  else {
+    const m = seg.match(/^[^\d(]*/); let nm = m ? m[0] : '';
+    const stop = nm.search(RX_NAME_STOP); if (stop >= 0) nm = nm.slice(0, stop);
+    name = nm.replace(/[\s,;:\-–]+$/, '').trim();
+    if (!/[a-z]{3,}/i.test(name)) return null;
+    name = name.charAt(0).toUpperCase() + name.slice(1);
+    rest = seg.slice(nm.length);
+  }
+  return { name, gen, rest };
+}
+function rxComboItems(text, rawLine, depth) {
+  if (depth) return null;
+  const first = findDrugIn(text);
+  if (first && /[+\/]/.test(first.key)) return null;   // the list has this combination under one name
+  const segs = rxSplitCombo(text);
+  if (segs.length < 2) return null;
+  const comps = segs.map(rxComboParts);
+  if (comps.some(c => !c)) return null;
+  const fixSrc = items => items.map(it => ({ ...it, src: rawLine }));
+  // two medicines on one line: the first part already says how to take it
+  if (segs.slice(0, -1).some(sg => { const l = sg.toLowerCase(); return rxFreq(l) != null || /\d\s*(tabs?|tablets?|caps?|capsules?|nebules?|amps?|vials?|sachets?)\b/.test(l); }))
+    return fixSrc(segs.flatMap(sg => parseRxLine(sg, 1)));
+  // doses: each part's own ("Telmisartan 40mg + Amlodipine 5mg"), or "Telmisartan + Amlodipine 40/5 mg"
+  const lastC = comps[comps.length - 1];
+  let sigRest = lastC.rest;
+  comps.forEach((c, i) => {
+    if (i === comps.length - 1) return;
+    const m = c.rest.match(RX_DOSE_AT_START);
+    if (m) { c.dose = rxDoseText(m[1], m[2]); c.amt = rxAmount(m[0]); }
+  });
+  const pair = sigRest.match(/^\s*(\d+(?:\.\d+)?)\s*(mg|gm|g|mcg)?\s*\/\s*(\d+(?:\.\d+)?)\s*(mg|gm|g|mcg)(?![a-z])/i);
+  if (pair && comps.length === 2 && !comps[0].dose) {
+    comps[0].dose = rxDoseText(pair[1], pair[2] || pair[4]); comps[0].amt = rxAmount(comps[0].dose);
+    lastC.dose = rxDoseText(pair[3], pair[4]); lastC.amt = rxAmount(lastC.dose);
+    sigRest = sigRest.slice(pair[0].length);
+  } else {
+    const m = sigRest.match(RX_DOSE_AT_START);
+    if (m) { lastC.dose = rxDoseText(m[1], m[2]); lastC.amt = rxAmount(m[0]); sigRest = sigRest.slice(m[0].length); }
+  }
+  sigRest = sigRest.replace(/^[\s,;:\-–]+/, '').trim();
+  // a combination the drug list knows under one name → read the line as that drug
+  const target = rxComboTarget(comps.map(c => c.gen || c.name));
+  if (target) {
+    const withDose = comps.filter(c => c.amt);
+    const total = withDose.length && withDose.every(c => c.amt.u === withDose[0].amt.u) ? withDose.reduce((a, c) => a + c.amt.v, 0) : 0;
+    const doseTxt = total ? (withDose[0].amt.u === 'mg' && total >= 1000 && total % 100 === 0 ? (total / 1000) + ' g' : total + ' ' + withDose[0].amt.u) : '';
+    return fixSrc(parseRxLine([target, doseTxt, sigRest].filter(Boolean).join(' '), 1));
+  }
+  // a fixed-dose combination: one item
+  let brand = '';
+  sigRest = sigRest.replace(/\(([^)]*)\)/, (_, b) => { brand = b.trim(); return ' '; }).replace(/\s+/g, ' ').trim();
+  const restLow = sigRest.toLowerCase();
+  const cls = rxRouteClass(restLow);
+  let form = rxExplicitForm(restLow);
+  if (!form) {
+    const known = comps.find(c => c.gen);
+    const e = known && rxPickEntry(drugIndex().groups.get(known.gen) || [], cls, '', null);
+    form = e?.f || (!cls || cls === 'oral' ? 'Tablet' : '');
+  }
+  const allDosed = comps.every(c => c.dose);
+  const names = comps.map(c => c.name + (!allDosed && c.dose ? ' ' + c.dose : ''));
+  const label = [names.join(' + '), allDosed ? comps.map(c => c.dose).join('/') : '', RX_FORM_PRINT[form] || ''].filter(Boolean).join(' ')
+              + (brand ? ' (' + brand + ')' : '');
+  let sig = sigRest, calc = null;
+  const isPrn = /\bprn\b/.test(restLow);
+  if (RX_ORAL_UNIT[form]) {
+    const per = rxUnitsPerDose(restLow, null, null);
+    sig = rxOralSig(sigRest, form, per);
+    calc = { entry: { g: label, s: '', f: form }, perDose: per, freq: rxFreq(restLow), days: rxDays(restLow), doseCount: rxDoseCount(restLow) };
+    calc.prn = isPrn && !calc.days && !calc.doseCount;
+  }
+  const unknown = comps.filter(c => !c.gen).map(c => c.name);
+  const s2 = comps.some(c => c.gen && (drugIndex().groups.get(c.gen) || []).some(e => e.s2));
+  const it = rxItem({ label, sig, src: rawLine, calc, auto: !!calc, s2,
+    info: 'Combination drug — printed as one item' + (calc?.prn && calc.freq && calc.freq !== 'once' ? '; PRN — enough for 1 day' : '') });
+  if (s2) { it.on = false; it.note = 'S2 drug — needs the yellow prescription; write it by hand'; }
+  else if (unknown.length) { it.on = false; it.note = unknown.join(', ') + ' — not in the drug list; check the name, tick to print as typed'; }
+  else if (/^(continue|cont\.?)\b/i.test(String(rawLine).trim())) { it.on = false; it.note = 'Continued order — tick if the patient still needs to buy it'; }
+  return [it];
+}
+
 function parseRxText(text) {
   return String(text || '').split('\n').flatMap(l => l.includes(';') && !/\+/.test(l) ? l.split(/;\s*/) : [l])
-    .flatMap(parseRxLine);
+    .flatMap(l => parseRxLine(l));
 }
 
 /* ---- Rx window ---- */
