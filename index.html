@@ -2834,7 +2834,8 @@ function startCensus() {
   if (censusStarted) return;   // attach listeners only once
   censusStarted = true;
   db.ref('patients').on('value', snap => {
-    patients = snap.val() || {};
+    // ghosts (nameless fragments of discharged patients, see isRealPatient) are not patients
+    patients = Object.fromEntries(Object.entries(snap.val() || {}).filter(([, p]) => isRealPatient(p)));
     renderPatients();
     if (showingRounds) renderRounds();
     document.getElementById('last-updated').textContent =
@@ -3063,7 +3064,7 @@ async function saveArchiveEdit() {
     updates.dischargeDate = disDate;
     updates.dischargedAt = dateToTs(disDate, p.dischargedAt);
   }
-  await db.ref(ref).update(updates);
+  await updatePatientRef(ref, updates);
   if (archiveSearchResults) {
     const hit = archiveSearchResults.find(x => x.id === id);
     if (hit) Object.assign(hit, updates);
@@ -3604,7 +3605,7 @@ async function saveHistoryModal() {
   HISTORY_FIELDS.forEach(([k]) => { updates[k] = document.getElementById('hist-'+k).value.trim(); });
   // the admission-day orders snapshot is editable here too — typos on day 1 shouldn't be permanent
   ADMIT_ORDER_FIELDS.forEach(([k]) => { updates[k] = document.getElementById('hist-'+k).value.trim(); });
-  await db.ref(ref).update(updates);
+  if (!(await updatePatientRef(ref, updates))) return;
   showToast('✓ History & PE updated');
   closeHistoryModal();
 }
@@ -5440,7 +5441,7 @@ async function saveRoundsNotes() {
   if (newMgh !== !!p.mgh) moved.mgh = newMgh;
   // the med tracker is live too — a started/stopped course shows on the card right away
   if (JSON.stringify(currentAbx) !== JSON.stringify(p.abx || {})) moved.abx = Object.keys(currentAbx).length ? currentAbx : null;
-  if (Object.keys(moved).length) await db.ref('patients/'+id).update(moved);
+  if (Object.keys(moved).length && !(await updateLivePatient(id, moved))) { closeRoundsModal(); return; }
   closeRoundsModal();
   const hasContent = pending.ss || pending.dx || pending.labsOrdered || pending.labsPending.length || pending.labs || pending.orders || pending.plan || pending.remarks;
   if (!hasContent) {
@@ -5452,7 +5453,7 @@ async function saveRoundsNotes() {
   const round = { status:'pending', pending, visitedAt: Date.now() };
   if (p.round?.chartedAt) round.chartedAt = p.round.chartedAt;
   if (p.round?.fresh) round.fresh = p.round.fresh;   // keep this round's highlights through a re-chart
-  await db.ref('patients/'+id+'/round').set(round);
+  if (!(await updateLivePatient(id, { round }))) return;
   medLearn(id, { ...p, dx: pending.dx || p.dx }, pending.orders);
   showToast('Notes saved — chart in IHOMIS, then mark Charted');
 }
@@ -5489,7 +5490,7 @@ function chartUpdate(p) {
 
 async function markCharted(id) {
   const p = patients[id]; if (!p || p.round?.status !== 'pending') return;
-  await db.ref('patients/'+id).update(chartUpdate(p));
+  if (!(await updateLivePatient(id, chartUpdate(p)))) return;
   showToast('✓ Charted — merged into record');
 }
 
@@ -5514,8 +5515,7 @@ async function runNewRound(mode, all) {
   const ops = all.map(p => {
     if (mode === 'chart' && p.round?.status === 'pending') {
       // chart the pending notes first, then drop the round flag entirely
-      return db.ref('patients/'+p.id).update(chartUpdate(p))
-        .then(() => db.ref('patients/'+p.id+'/round').remove());
+      return updateLivePatient(p.id, { ...chartUpdate(p), round: null });
     }
     return db.ref('patients/'+p.id+'/round').remove();
   });
@@ -5614,6 +5614,36 @@ function labsCellHTML(p) {
   return parts.join('<br>') || '—';
 }
 function uid() { return 'p_'+Date.now()+'_'+Math.random().toString(36).slice(2,8); }
+// A census record without a name/ward is a GHOST: a discharged patient's fragment, brought back
+// when a phone that was offline or behind saved rounds notes / a New Round for a patient another
+// device had already discharged (Firebase replays the write, and update() creates the node).
+// Ghosts are left out of every count and list (realPatients), and every partial write to a census
+// patient goes through updateLivePatient, a transaction that does nothing once the patient is gone.
+function isRealPatient(p) { return !!(p && p.name && p.ward); }
+function updateLivePatient(id, upd) {
+  if (!id || !upd) return Promise.resolve(false);
+  return db.ref('patients/' + id).transaction(cur => {
+    if (!isRealPatient(cur)) return;   // discharged / removed — abort, never write a fragment
+    const next = { ...cur };
+    Object.entries(upd).forEach(([k, v]) => {
+      const path = k.split('/'); let o = next;
+      for (let i = 0; i < path.length - 1; i++) {
+        o[path[i]] = o[path[i]] && typeof o[path[i]] === 'object' ? { ...o[path[i]] } : {};
+        o = o[path[i]];
+      }
+      if (v === null || v === undefined) delete o[path[path.length - 1]]; else o[path[path.length - 1]] = v;
+    });
+    return next;
+  }).then(r => {
+    if (!r.committed) showToast('⚠️ Not saved — this patient is no longer on the census (discharged on another device?)', 4500);
+    return r.committed;
+  });
+}
+// findPatient refs: census patients go through the guard, archive records update normally
+function updatePatientRef(ref, upd) {
+  const m = /^patients\/([^/]+)$/.exec(ref || '');
+  return m ? updateLivePatient(m[1], upd) : db.ref(ref).update(upd);
+}
 // looks a patient up in either the active census or the archive, so printouts (Abstract, Med Cert)
 // work on discharged/archived patients without re-admitting them first
 function findPatient(id) {
@@ -5951,7 +5981,7 @@ function toggleUnchartedOnly() {
 /* ===== RENDER ===== */
 function renderPatients() {
   const search = (document.getElementById('search-input')?.value||'').toLowerCase();
-  const all = Object.entries(patients).map(([id,p]) => ({...p,id}));
+  const all = Object.entries(patients).filter(([, p]) => isRealPatient(p)).map(([id,p]) => ({...p,id}));
   const wo = Object.fromEntries(WARDS.map((w,i) => [w.key, i]));
 
   populateDoctorFilter(all);
@@ -6336,7 +6366,12 @@ async function savePatientNow() {
     // the admitting-orders snapshot is edited from the History modal, not here — carry it through
     ADMIT_ORDER_SNAPSHOT_PAIRS.forEach(([,snap]) => { if (old[snap]) data[snap] = old[snap]; });
   }
-  await db.ref('patients/'+id).set(data);
+  if (existingId) {
+    // same guard for the Edit form: Save on a chart someone else discharged meanwhile must not
+    // re-admit them (the full record would come back next to the discharged copy)
+    const r = await db.ref('patients/'+id).transaction(cur => isRealPatient(cur) ? data : undefined);
+    if (!r.committed) { showToast('⚠️ Not saved — this patient was discharged on another device. Find them in the Archive.', 5000); return; }
+  } else await db.ref('patients/'+id).set(data);
   medLearn(id, data, data.meds);
   if (data.motherId) await syncMotherDx(data.motherId, id, data);
   if (existingId) {
@@ -6432,7 +6467,7 @@ async function syncMotherDx(motherId, babyId, baby) {
     if ((mom.dx || '').trim() === cur) upd.dx = withBaby;   // working dx still the admitting one — keep in step
   }
   if (!Object.keys(upd).length) return;
-  await db.ref('patients/' + motherId).update(upd);
+  if (!(await updateLivePatient(motherId, upd))) return;
   if (upd.obDelivery || upd.obPresentation || upd.obTpal || upd.obP) {
     const what = [upd.obP || upd.obTpal ? obScoreDx({ ...mom, ...upd }) : '', upd.obDelivery ? upd.obDelivery.replace(/\s*\(.*\)/, '') : '', upd.obPresentation || ''].filter(Boolean).join(', ');
     setTimeout(() => showToast('🤱 Mother\'s chart updated: ' + what + (upd.admDx ? ' + diagnosis' : '') + (ordersFilled ? ' + postpartum orders' : ''), 4000), 2600);
@@ -6504,7 +6539,7 @@ function readDischargeForm() {
 // the discharge dialog closes to make way for them.
 async function stashDischargeForm(id) {
   const f = readDischargeForm();
-  if (patients[id]) await db.ref('patients/'+id).update({ disposition: f.disposition, homeMeds: f.homeMeds, specialInstructions: f.specialInstructions });
+  if (patients[id]) await updateLivePatient(id, { disposition: f.disposition, homeMeds: f.homeMeds, specialInstructions: f.specialInstructions });
 }
 async function dischargeOpenAbstract() { const id = dischargeId; await stashDischargeForm(id); closeDischargeModal(); openAbstractPrompt(id); }
 async function dischargeOpenMedCert() { const id = dischargeId; await stashDischargeForm(id); closeDischargeModal(); openMedCertPrompt(id, true); }
@@ -6691,7 +6726,7 @@ async function printAbstract() {
   closeAbstractPrompt();
 
   // Save so the next time this abstract is opened, the entered details are still there
-  await db.ref(ref).update({ finalDx, disposition, homeMeds, specialInstructions, absDischargeDate });
+  await updatePatientRef(ref, { finalDx, disposition, homeMeds, specialInstructions, absDischargeDate });
   await saveLicense(p.physician, lic);
   await saveLicense(HOSPITAL_CHIEF, chiefLic);
   const disTs = absDischargeDate ? new Date(absDischargeDate + 'T12:00:00').getTime() : p.dischargedAt;
