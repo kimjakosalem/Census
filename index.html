@@ -2102,7 +2102,28 @@ function medVolFor(o, wt) {
   const d = medDoseFor(o, wt), c = rxConc(o.t);
   return d && c ? { ml: Math.round(d / c.perMl * 10) / 10, mg: d } : null;
 }
-function medShownText(o, ctx) {
+// a whole order in the Rx's words: "Rosuvastatin 10mg 1 tab OD" → "Rosuvastatin 10 mg tab, 1 tab PO OD",
+// "Paracetamol 250/5, 5ml q4h PRN for fever" → "Paracetamol 250 mg/5 mL syrup, 5 mL PO q4h PRN for fever".
+// Tablets / capsules / sachets and liquids only; injectables etc. stay as written ("Ceftriaxone 2g IV q24h").
+// → { t, label } (label = the item, '' when the text was left as written)
+let medFmtCache = new Map(), medFmtIdx = null;
+function medFormatOrder(text) {
+  const idx = drugIndex();
+  if (medFmtIdx !== idx) { medFmtCache = new Map(); medFmtIdx = idx; }
+  if (medFmtCache.has(text)) return medFmtCache.get(text);
+  let r = { t: text, label: '' };
+  try {
+    const its = parseRxLine(text);
+    const it = its.length === 1 ? its[0] : null, e = it?.calc?.entry;
+    if (e && it.label && (RX_ORAL_UNIT[e.f] || FORM_CLASS[e.f] === 'liquid')) {
+      const sig = String(it.sig || '').replace(/(\d+(?:\.\d+)?)\s*(?:ml|cc)(?![a-z])/gi, '$1 mL').trim();
+      r = { t: sig ? `${it.label}, ${sig}` : it.label, label: it.label };
+    }
+  } catch (err) { /* leave it as written */ }
+  medFmtCache.set(text, r);
+  return r;
+}
+function medShownRaw(o, ctx) {
   if (o.t.includes('{V}')) {
     const v = medVolFor(o, ctx.wt);
     return o.t.replace('{V}', v ? rxMlText(v.ml) + 'ml' : o.mgkg + ' mg/kg/dose');
@@ -2110,6 +2131,12 @@ function medShownText(o, ctx) {
   if (!o.t.includes('{D}')) return o.t;
   const d = medDoseFor(o, ctx.wt);
   return o.t.replace('{D}', d ? d + 'mg' : o.mgkg + ' mg/kg/dose');
+}
+function medShownText(o, ctx) {
+  if (o.list) return o.t;   // drug-list starters are already in this shape
+  const raw = medShownRaw(o, ctx);
+  // no weight yet: "… mg/kg/dose" isn't an amount, so leave it as written
+  return /mg\/kg\/dose/.test(raw) ? raw : medFormatOrder(raw).t;
 }
 function medCandidates(ctx) {
   const all = new Map();
@@ -2135,8 +2162,9 @@ function medCandidates(ctx) {
   // every medicine in the drug list too, so a drug nobody has ordered yet ("rosu") still shows —
   // unless the ward already has a written order for that same drug + strength
   const written = [...all.values()].map(c => medNorm(c.t));
+  const writtenLabels = new Set([...all.values()].map(c => medNorm(medFormatOrder(c.t.replace('{V}', '1ml').replace('{D}', '1mg')).label)).filter(Boolean));
   medListOrders().forEach(o => {
-    if (written.some(w => w.startsWith(medNorm(o.t)))) return;
+    if (written.some(w => w.startsWith(medNorm(o.t))) || (o.label && writtenLabels.has(medNorm(o.label)))) return;
     if (!all.has(o.key)) all.set(o.key, { key: o.key, t: o.t, ped: ctx.ped, mgkg: 0, pts: {}, dx: {}, seed: false, last: 0, list: true, liquid: o.liquid });
   });
   // a child's liquid order learned before it was weight-based ("250/5, 5ml" for every child) is never offered again
@@ -2154,16 +2182,18 @@ function medListOrders() {
     const cls = FORM_CLASS[d.f];
     if (!cls || cls === 'fluid') return;
     const str = String(d.s || '').replace(/(\d)\s+(mg|g|mcg|iu|units?|ml|meq|%)\b/gi, '$1$2').replace(/\s*\/\s*/g, '/').replace(/(\d|\/)mL\b/g, '$1ml').trim();
+    // same shape as the Rx: "Rosuvastatin 10 mg tab, 1 tab PO", "Amoxicillin 250 mg/5 mL syrup,"
+    const label = drugLabel(d);
     let t;
-    if (RX_ORAL_UNIT[d.f]) t = `${d.g} ${str} 1 ${RX_ORAL_UNIT[d.f]}`;
+    if (RX_ORAL_UNIT[d.f]) t = `${label}, 1 ${RX_ORAL_UNIT[d.f]} PO`;
     else if (cls === 'inj') t = `${d.g} ${str.split('/')[0]}`;
-    else if (cls === 'liquid') t = `${d.g}${d.f === 'Drops' ? ' drops' : ''} ${str},`;
-    else if (cls === 'neb') t = `${d.g} ${str} 1 nebule`;
-    else t = `${d.g} ${str} ${RX_FORM_PRINT[d.f] || ''}`;
+    else if (cls === 'liquid') t = `${label},`;
+    else if (cls === 'neb') t = `${label}, 1 nebule`;
+    else t = label;
     t = t.replace(/\s+/g, ' ').trim();
     if (seen.has(t.toLowerCase())) return;
     seen.add(t.toLowerCase());
-    out.push({ t, key: 'l_' + medHash(medNorm(t)), liquid: cls === 'liquid' });
+    out.push({ t, label: RX_ORAL_UNIT[d.f] || cls === 'liquid' ? label : '', key: 'l_' + medHash(medNorm(t)), liquid: cls === 'liquid' });
   });
   medListCache = out; medListIdx = idx;
   return out;
@@ -2406,7 +2436,10 @@ function medAcUpdate(el) {
     scored.push({ c, shown, n, dxHit, score: (c.list ? 0.1 + (ctx.ped && c.liquid ? 0.05 : 0) : 0) + n + (dxHit ? 3 + dxHit : 0) + (c.seed ? 0.5 - (c.seedRank || 0) * 0.01 : 0) + (c.last ? Math.min(1, c.last / Date.now()) * 0.01 : 0) });
   });
   scored.sort((a, b) => b.score - a.score || a.shown.localeCompare(b.shown));
-  medAc.el = el; medAc.items = scored.slice(0, 7); medAc.idx = -1;
+  // "Rosuvastatin 10mg 1 tab OD" and "Rosuvastatin 10 mg tab, 1 tab PO OD" read the same now — show it once
+  const seenShown = new Set();
+  const unique = scored.filter(x => { const k = medNorm(x.shown); if (seenShown.has(k)) return false; seenShown.add(k); return true; });
+  medAc.el = el; medAc.items = unique.slice(0, 7); medAc.idx = -1;
   const box = medAcList(el);
   if (!medAc.items.length) { box.style.display = 'none'; return; }
   box.innerHTML = medAc.items.map((s, i) => {
@@ -4468,6 +4501,8 @@ const DRUG_DB_BASE = [
   ['Atorvastatin', 'Lipitor', 'Tablet', '20 mg', 'Statin'],
   ['Atorvastatin', 'Lipitor', 'Tablet', '40 mg', 'Statin'],
   ['Rosuvastatin', 'Crestor', 'Tablet', '10 mg', 'Statin'],
+  ['Rosuvastatin', 'Crestor', 'Tablet', '20 mg', 'Statin'],
+  ['Rosuvastatin', 'Crestor', 'Tablet', '40 mg', 'Statin'],
   ['Simvastatin', 'Zocor', 'Tablet', '20 mg', 'Statin'],
   ['Metformin', 'Glucophage', 'Tablet', '500 mg', 'Antidiabetic'],
   ['Metformin', 'Glucophage', 'Tablet', '850 mg', 'Antidiabetic'],
@@ -4792,6 +4827,13 @@ function rxDays(t) {
 }
 function rxDoseCount(t) { const m = t.match(/\bx\s*(\d+)\s*doses?\b/); return m ? +m[1] : null; }
 const RX_NUM_WORDS = { '½': 0.5, 'half': 0.5, 'one': 1, 'two': 2, 'three': 3, 'four': 4 };
+// medicines whose dose is commonly given as several tabs of the stocked strength (1 g = 2 × 500 mg) — every
+// other tablet order with no count is 1 tab of the strength ordered
+const RX_MULTI_TAB_OK = new Set(['Paracetamol']);
+// the order says how many tabs / caps / nebules / amps to give ("1 tab", "½ tab", "2 caps")
+function rxCountGiven(t) {
+  return /(\d+\s*\/\s*\d+|\d+(?:\.\d+)?|½|half|one|two|three|four)\s*(tabs?|tablets?|caps?|capsules?|nebules?|nebs?|amps?|ampules?|ampoules?|vials?|sachets?|bottles?|pcs?|pieces?)\b/.test(t);
+}
 function rxUnitsPerDose(t, entry, dose) {
   const m = t.match(/(\d+\s*\/\s*\d+|\d+(?:\.\d+)?|½|half|one|two|three|four)\s*(tabs?|tablets?|caps?|capsules?|nebules?|nebs?|amps?|ampules?|ampoules?|vials?|sachets?|bottles?|pcs?|pieces?)\b/);
   if (m) {
@@ -4963,7 +5005,7 @@ function parseRxLine(rawLine, depth) {
   // ---- liquids: "Paracetamol 250/5, 5ml q4h PRN" — the concentration picks the syrup / drops, the mL is the dose ----
   const liquids = group.filter(e => FORM_CLASS[e.f] === 'liquid');
   const route0 = rxRouteClass(low);
-  if (liquids.length && route0 !== 'inj' && !rxExplicitForm(after.toLowerCase())) {
+  if (liquids.length && (!route0 || route0 === 'liquid' || route0 === 'oral') && !rxExplicitForm(after.toLowerCase())) {
     const conc = rxConc(after), vol = rxLiquidVol(after, conc);
     if (conc || (vol && !(rxAmount(after)?.u === 'mg' && !conc))) {
       let entry = conc ? liquids.find(e => { const c = rxConc(e.s); return c && Math.abs(c.perMl - conc.perMl) < 1e-6; }) : liquids[0];
@@ -4987,7 +5029,22 @@ function parseRxLine(rawLine, depth) {
   }
   const dose = rxAmount(after);
   const cls = route0, form = rxExplicitForm(after.toLowerCase());
-  const entry = rxPickEntry(group, cls, form, dose);
+  let entry = rxPickEntry(group, cls, form, dose);
+  // a tablet / capsule order with no count ("Rosuvastatin 20 mg tab OD") is 1 tab of the strength ordered —
+  // never "2 × 10 mg tabs". A strength the drug list doesn't carry is printed as ordered, flagged to check.
+  let strengthNote = '';
+  if (entry && RX_ORAL_UNIT[entry.f] && dose && !rxCountGiven(low)) {
+    const same = e => { const a = rxAmount(e.s); return a && a.u === dose.u && Math.abs(a.v - dose.v) < 1e-9; };
+    const exact = group.find(e => e.f === entry.f && same(e)) || group.find(e => RX_ORAL_UNIT[e.f] && same(e));
+    const str = rxAmount(entry.s);
+    if (exact) entry = exact;
+    // except where whole tabs of a stocked strength make up the dose (Paracetamol 1 g = 2 × 500 mg tabs)
+    else if (RX_MULTI_TAB_OK.has(hit.gen) && str && str.u === dose.u && str.v > 0 && Math.abs(dose.v / str.v - Math.round(dose.v / str.v)) < 1e-9) { /* keep: n tabs */ }
+    else {
+      entry = { ...entry, b: '', s: dose.text.replace(/(\d)\s*([a-zµ])/i, '$1 $2').replace(/\bgm\b/i, 'g'), id: undefined };
+      strengthNote = `${hit.gen} ${entry.s} isn't in the drug list — printed as ordered (1 ${RX_ORAL_UNIT[entry.f]}); check that the pharmacy carries it`;
+    }
+  }
   if (!entry) {
     return [rxItem({ label: [hit.gen, dose?.text].filter(Boolean).join(' '), sig: rxSigFrom(text, hit.key), src: rawLine, auto: false,
       note: `This form of ${hit.gen} isn't in the drug list yet — check the item and quantity` })];
@@ -4999,9 +5056,12 @@ function parseRxLine(rawLine, depth) {
   let sig = rxSigFrom(text, hit.key);
   if (RX_ORAL_UNIT[entry.f]) sig = rxOralSig(sig, entry.f, calc.perDose);
   // the item already says "ointment" / "cream" — the sig starts at the instruction ("apply to lesions TID")
+  // the item already names the nebule and its strength — "2.5 mg/2.5 mL nebule, 1 nebule q6h" → "1 nebule q6h"
+  else if (FORM_CLASS[entry.f] === 'neb') sig = sig.replace(/^(?:\d+(?:\.\d+)?\s*(?:mg|mcg)\s*\/\s*\d*(?:\.\d+)?\s*ml\s*)?(?:nebules?|nebs?)\b[,.]?\s*/i, '').trim() || sig;
   else if (FORM_CLASS[entry.f] === 'topical') sig = sig.replace(/^(?:\d+(?:\.\d+)?\s*%\s*)?(?:eye\s+)?(?:oint(?:ment)?|cream|drops?)\b\.?\s*/i, '');
   const it = rxItem({ label: drugLabel(entry), sig, src: rawLine, calc, s2: entry.s2 });
   if (entry.s2) { it.on = false; it.note = 'S2 drug — needs the yellow prescription; write it by hand'; }
+  else if (strengthNote) it.note = strengthNote;
   else if (entry.free) { it.on = false; it.info = 'Free from DOH — tick only if the patient has to buy it'; }
   else if (continued) { it.on = false; it.note = 'Continued order — tick if the patient still needs to buy it'; }
   else if (calc.prn && calc.freq && calc.freq !== 'once') it.info = 'PRN — enough for 1 day; raise it if the patient needs more';
@@ -5154,22 +5214,25 @@ function rxSourceChanged() {
   const src = rxSources.find(x => x.key === document.getElementById('rx-source-select').value); if (!src) return;
   rxReadItems(src.text);
   document.getElementById('rx-source').textContent = 'From ' + src.label;
+  fillRxPhysicians(ordersBy(rxPatient || {}, src.key)); rxPhysicianChanged();
   renderRxItems();
 }
-function openRxModal(patient, text, sourceLabel, sources, pick) {
+function openRxModal(patient, text, sourceLabel, sources, pick, doctor) {
   rxPatient = patient;
   rxSources = sources || [];
   const row = document.getElementById('rx-source-row'), sel = document.getElementById('rx-source-select');
+  doctor = doctor || ordersBy(patient, '');
   if (rxSources.length) {
     const src = rxSources.find(x => x.key === pick) || rxSources[0];
     sel.innerHTML = rxSources.map(x => `<option value="${x.key}">${esc(x.label)}</option>`).join('');
     sel.value = src.key; text = src.text; sourceLabel = 'From ' + src.label;
+    doctor = ordersBy(patient, src.key);
   }
   row.style.display = rxSources.length > 1 ? '' : 'none';
   rxReadItems(text);
   document.getElementById('rx-title').textContent = '🖨️ Rx — ' + (patient.name || 'patient');
   document.getElementById('rx-source').textContent = sourceLabel || '';
-  fillRxPhysicians(patient.physician || currentDoctorName || '');
+  fillRxPhysicians(doctor);
   document.getElementById('rx-date').value = localDateStr(Date.now());
   rxPhysicianChanged();
   rxFillDrugList();
@@ -5179,6 +5242,15 @@ function openRxModal(patient, text, sourceLabel, sources, pick) {
   scrollModalTop('rx-modal');
 }
 function closeRxModal() { document.getElementById('rx-modal').classList.remove('open'); }
+// who wrote the orders being printed — the default prescribing / requesting physician:
+//   'round' → the doctor who saved this round (else whoever is logged in), 'adm' → the admitting physician,
+//   anything else (the Admit form, rounds, latest orders) → the doctor logged in now
+function ordersBy(p, kind) {
+  const me = currentDoctorName && STAFF_PHYSICIANS.concat(HOSPITAL_CHIEF).some(n => licKey(n) === licKey(currentDoctorName)) ? currentDoctorName : '';
+  if (kind === 'adm') return p.physician || me;
+  if (kind === 'round') return p.round?.by || me || p.physician || '';
+  return me || p.physician || '';
+}
 // every doctor on the staff roster (+ the Hospital Chief, + the patient's own physician if not on it)
 function fillRxPhysicians(selected, selId = 'rx-physician') {
   const sel = document.getElementById(selId);
@@ -5361,7 +5433,7 @@ function openRxFromHistory() {
   const id = document.getElementById('history-id').value;
   const { p } = findPatient(id); if (!p) return;
   const v = k => document.getElementById('hist-' + k)?.value.trim() || '';
-  openRxModal(p, [v('admIvf'), v('admMeds')].filter(Boolean).join('\n'), 'From the admitting orders (day 1)');
+  openRxModal(p, [v('admIvf'), v('admMeds')].filter(Boolean).join('\n'), 'From the admitting orders (day 1)', null, null, ordersBy(p, 'adm'));
 }
 // ℞ on a census / rounds card: the day-1 admitting orders, the latest orders, or this round's new orders
 function openRxFromCard(id, fromRounds) {
@@ -5442,17 +5514,18 @@ function reqReadItems(list) {
   reqItems = (list || []).map(n => String(n || '').trim()).filter(n => n && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()))
     .map(n => ({ name: n, cat: labCategoryOf(n), on: true }));
 }
-function openReqModal(patient, sources, pick) {
+function openReqModal(patient, sources, pick, doctorNow) {
   reqPatient = patient;
   reqSources = sources.length ? sources : [{ key: 'none', label: 'no labs on file — add them below', list: [] }];
   const src = reqSources.find(x => x.key === pick) || reqSources[0];
+  const doctor = doctorNow || ordersBy(patient, src.key);
   const sel = document.getElementById('req-source-select');
   sel.innerHTML = reqSources.map(x => `<option value="${x.key}">${esc(x.label)} (${x.list.length})</option>`).join('');
   sel.value = src.key;
   document.getElementById('req-source-row').style.display = reqSources.length > 1 ? '' : 'none';
   reqReadItems(src.list);
   document.getElementById('req-title').textContent = '🧪 Lab / Imaging request — ' + (patient.name || 'patient');
-  fillRxPhysicians(patient.physician || currentDoctorName || '', 'req-physician');
+  fillRxPhysicians(doctor, 'req-physician');
   reqPhysicianChanged();
   document.getElementById('req-date').value = localDateStr(Date.now());
   document.getElementById('req-dx').value = (patient.dx || patient.admDx || '').trim();
@@ -5468,6 +5541,7 @@ function closeReqModal() { document.getElementById('req-modal').classList.remove
 function reqSourceChanged() {
   const src = reqSources.find(x => x.key === document.getElementById('req-source-select').value); if (!src) return;
   reqReadItems(src.list); renderReqItems();
+  fillRxPhysicians(ordersBy(reqPatient || {}, src.key), 'req-physician'); reqPhysicianChanged();
 }
 function reqPhysicianChanged() {
   document.getElementById('req-license').value = licenseOf(document.getElementById('req-physician').value.trim());
@@ -5615,7 +5689,8 @@ function openReqFromRounds() {
   const sources = [];
   if (roundsNewLabs.length) sources.push({ key: 'round', label: 'labs ordered this round', list: [...roundsNewLabs] });
   if (currentLabsPending.length) sources.push({ key: 'pending', label: 'all pending labs', list: [...currentLabsPending] });
-  openReqModal({ ...p, dx: document.getElementById('r-dx').value.trim() || p.dx }, sources, 'round');
+  // the rounds window is open: whoever is logged in is writing these orders
+  openReqModal({ ...p, dx: document.getElementById('r-dx').value.trim() || p.dx }, sources, 'round', ordersBy(p, ''));
 }
 
 /* ===== DOCTOR'S ORDER → iHOMIS (one box per line) =====
@@ -5815,6 +5890,7 @@ async function saveRoundsNotes() {
     return;
   }
   const round = { status:'pending', pending, visitedAt: Date.now() };
+  if (currentDoctorName) round.by = currentDoctorName;   // who wrote this round's orders — the Rx / request default to them
   if (p.round?.chartedAt) round.chartedAt = p.round.chartedAt;
   if (p.round?.fresh) round.fresh = p.round.fresh;   // keep this round's highlights through a re-chart
   if (ivfNew != null && ivfNew !== ivfBefore) { round.ivfBefore = ivfBefore; round.ivfSet = ivfNew; }
