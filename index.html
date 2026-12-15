@@ -1993,7 +1993,7 @@ function medOrderFromLine(line, ctx) {
     .replace(/^(?:therapeutics|meds?|medications?)\s*:\s*/i, '').replace(/[\s.;,]+$/, '').replace(/\s+/g, ' ').trim();
   if (t.length < 5 || t.length > 160) return null;
   if (/^(hold|discontinue|d\/c|dc|stop|omit|no more|continue|cont\.?|shift|switch|change|refer|monitor|for |may go|mgh|secure|admit|diet|ivf|npo)\b/i.test(t)) return null;
-  t = expandMeds(t);
+  t = rxOneUnit(expandMeds(t));
   const hit = findDrugIn(t);
   const dose = rxAmount(hit ? t.slice(hit.i + hit.key.length) : t);
   if (!hit && !(dose && /^[A-Za-z]/.test(t))) return null;
@@ -2134,7 +2134,8 @@ function medShownRaw(o, ctx) {
   }
   if (!o.t.includes('{D}')) return o.t;
   const d = medDoseFor(o, ctx.wt);
-  return o.t.replace('{D}', d ? d + 'mg' : o.mgkg + ' mg/kg/dose');
+  const t = o.t.replace(/\{D\}\s*mg(?![a-z\/])/i, '{D}');   // learned from a "130mg mg" order
+  return t.replace('{D}', d ? d + 'mg' : o.mgkg + ' mg/kg/dose');
 }
 function medShownText(o, ctx) {
   if (o.list) return o.t;   // drug-list starters are already in this shape
@@ -4772,6 +4773,10 @@ function rxNormUnit(u) {
   if (u === 'l') return ['ml', 1000];
   return null;
 }
+// a unit written twice — "130mg mg", "5 ml mL" — kept once
+function rxOneUnit(str) {
+  return String(str || '').replace(/(\d(?:\.\d+)?)\s*(mg|mcg|g|ml|cc|units?|iu|meq)(\s+\2)+(?![a-z\/])/gi, '$1$2');
+}
 function rxAmount(str) {
   const m = String(str || '').replace(/(\d),(\d{3})/g, '$1$2').match(/(\d+(?:\.\d+)?)\s*(mg|gm|g|mcg|ug|µg|iu|units?|u|meq|ml|cc|l)(?![a-z])/i);
   if (!m) return null;
@@ -4947,7 +4952,7 @@ function rxItem(o) { return { id: ++rxSeq, on: true, label: '', qty: '', sig: ''
 
 // one order line → Rx items ([] when the line orders nothing to buy)
 function parseRxLine(rawLine, depth) {
-  let line = String(rawLine || '').trim()
+  let line = rxOneUnit(String(rawLine || '').trim())
     .replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '')
     .replace(/^(?:therapeutics|meds?|medications?|ivf|iv fluids?)\s*:\s*/i, '').trim();
   if (!line) return [];
@@ -5436,9 +5441,9 @@ function rxPlainSig(sig, it) {
   R(/\b(?:po|p\.o\.?|per orem|orally)(?![a-z])/gi, 'by mouth');
   R(/\b(?:sl|sublingual)\b/gi, 'under the tongue');
   R(/\b(?:per|via|thru|through)\s+ngt\b/gi, 'through the feeding tube (NGT)');
+  R(/\b(?:iv|i\.v\.)(?![a-z])/gi, 'into the vein (IV)');
   R(/\bivtt\b/gi, 'through the IV line');
   R(/\bivp\b/gi, 'by IV push');
-  R(/\b(?:iv|i\.v\.)(?![a-z])/gi, 'into the vein (IV)');
   R(/\b(?:im|i\.m\.)(?![a-z])/gi, 'into the muscle (IM)');
   R(/\b(?:sc|sq|subq|subcut)(?![a-z])/gi, 'under the skin');
   R(/\bkvo\b/gi, 'slowly, to keep the vein open (KVO)');
