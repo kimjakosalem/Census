@@ -1865,6 +1865,7 @@ function lookupMedAbbrev(key) {
   if (Object.prototype.hasOwnProperty.call(customMedAbbrev, key)) return customMedAbbrev[key] || null;
   return MED_ABBREV_MAP[key] || null;
 }
+const D5_OTHER_FLUID = /^d5\s*(?:[-\/]?\s*)(?:0?\.\d|1\/2|½|nacl|nss|ns\b|lr|lrs|plr|imb|nm|ringer|saline|0\.9)/i;
 function expandMeds(text) {
   if (!text) return text;
   return text.replace(/[A-Za-z][A-Za-z0-9]*(?:\+[A-Za-z][A-Za-z0-9]*)*/g, (token, at, whole) => {
@@ -1873,6 +1874,8 @@ function expandMeds(text) {
     }
     const full = lookupMedAbbrev(token.toLowerCase());
     if (!full) return token;
+    // "D5" is D5W only on its own: "D5 0.3% NaCl", "D5 LR", "D5 NSS", "D5 IMB" are other fluids
+    if (D5_OTHER_FLUID.test(token + whole.slice(at + token.length))) return token;
     // already written out: "Acetylcysteine (NAC)" must not become "Acetylcysteine (Acetylcysteine (NAC))"
     const head = full.split('(')[0].trim().toLowerCase();
     if (head && full.includes('(') && /\(\s*$/.test(whole.slice(0, at)) &&
@@ -1952,7 +1955,16 @@ function medHash(str) {
   return (h >>> 0).toString(36);
 }
 // a pediatric order is stored as a template + mg/kg, so "750mg for 15 kg" and "1g for 20 kg" are one order
-function medNiceMgKg(v) { return v >= 10 ? Math.round(v / 5) * 5 : v >= 1 ? Math.round(v * 2) / 2 : Math.round(v * 100) / 100; }
+// (rounded to the nearest 1 mg/kg from 10–30 so a 12 mg/kg Paracetamol stays 12, not 10 or 15)
+function medNiceMgKg(v) { return v >= 30 ? Math.round(v / 5) * 5 : v >= 10 ? Math.round(v) : v >= 1 ? Math.round(v * 2) / 2 : Math.round(v * 100) / 100; }
+// starter pediatric orders, dosed per kg ({D} = the mg dose, {V} = the mL of the liquid named in the order)
+const MED_PED_SEEDS = [
+  ['Paracetamol 250mg/5ml, {V} q4h PRN for fever', 12, ''],
+  ['Paracetamol 120mg/5ml, {V} q4h PRN for fever', 12, ''],
+  ['Paracetamol drops 100mg/ml, {V} q4h PRN for fever', 12, ''],
+];
+// most a single pediatric dose may come to, whatever the weight (mg) — the adult dose
+const MED_PED_MAX_MG = { 'Paracetamol': 500 };
 function medKey(o) { return (o.ped ? 'p_' : 'a_') + medHash(medNorm(o.t) + (o.mgkg ? '|' + o.mgkg : '')); }
 const MED_DX_STOP = new Set(['type','with','and','the','for','not','unspecified','stage','due','secondary','left','right','mild',
   'moderate','severe','risk','high','low','acute','chronic','unspecified','without','other','site','ii','iii','etc']);
@@ -1968,7 +1980,8 @@ function medPatientCtx(p) {
   const ped = p.admitType === 'newborn' || p.ageUnit === 'mo' || p.ward === 'Pedia' || (!isNaN(age) && age < 19);
   let wt = parseFloat(p.weight);
   if (!(wt > 0) && parseFloat(p.nbWeight) > 0) wt = parseFloat(p.nbWeight) / 1000;
-  return { ped, wt: wt > 0 ? wt : 0, dx: medDxTokens([p.admDx, p.dx].join(' ')) };
+  const nb = p.admitType === 'newborn' && !(age >= 1);   // a newborn not yet a month old
+  return { ped, nb, wt: wt > 0 ? wt : 0, ht: parseFloat(p.height) || 0, sex: p.sex || '', dx: medDxTokens([p.admDx, p.dx].join(' ')) };
 }
 // one written order line → { t, ped, mgkg } to remember, or null for lines that aren't a medicine
 function medOrderFromLine(line, ctx) {
@@ -1980,7 +1993,20 @@ function medOrderFromLine(line, ctx) {
   const hit = findDrugIn(t);
   const dose = rxAmount(hit ? t.slice(hit.i + hit.key.length) : t);
   if (!hit && !(dose && /^[A-Za-z]/.test(t))) return null;
+  // IV fluids get their own rate list (worked out per patient) — a fixed rate is never learned
+  if (hit && drugIndex().groups.get(hit.gen)?.some(e => e.f === 'IV fluid')) return null;
   if (!hit && t.toLowerCase().indexOf(dose.text.toLowerCase()) < 3) return null;
+  // a liquid: "Paracetamol 250/5, 5ml q4h" → remembered as 250/5 at {V} = 12 mg/kg, so the next child gets their own mL
+  const conc = hit && drugIndex().groups.get(hit.gen)?.some(e => FORM_CLASS[e.f] === 'liquid') ? rxConc(t.slice(hit.i + hit.key.length)) : null;
+  if (conc) {
+    const base = hit.i + hit.key.length, vol = rxLiquidVol(t.slice(base), conc);
+    if (!ctx.ped || !vol) return { t, ped: !!ctx.ped };
+    if (!ctx.wt) return null;   // a child's mL with no weight to scale it by — don't offer it to other children
+    const mgkg = medNiceMgKg(vol.v * conc.perMl / ctx.wt);
+    // drop a "(120 mg)" written beside the mL — it's re-worked for each child
+    const tail = t.slice(base + vol.i + vol.text.length).replace(/^\s*\(\s*\d+(?:\.\d+)?\s*mg\s*\)/i, '');
+    return mgkg > 0 ? { t: t.slice(0, base + vol.i) + '{V}' + tail, ped: true, mgkg } : null;
+  }
   if (ctx.ped && ctx.wt && dose && dose.u === 'mg' && dose.v > 0) {
     const mgkg = medNiceMgKg(dose.v / ctx.wt);
     const at = t.indexOf(dose.text);
@@ -2063,13 +2089,24 @@ function medAliasesCompute(text) {
   return out.join(' ');
 }
 function medWords(s) { return String(s || '').toLowerCase().split(/[^a-z0-9.%]+/).filter(Boolean); }
+function medMaxMg(t) { const h = findDrugIn(t); return h ? MED_PED_MAX_MG[h.gen] || 0 : 0; }
 function medDoseFor(o, wt) {
   if (!o.mgkg || !wt) return null;
   let d = o.mgkg * wt;
+  const max = medMaxMg(o.t); if (max && d > max) d = max;
   d = d >= 100 ? Math.round(d / 5) * 5 : d >= 10 ? Math.round(d) : d >= 1 ? Math.round(d * 2) / 2 : Math.round(d * 100) / 100;
   return d;
 }
+// a liquid order's mL for this child: the mg dose ÷ the concentration, to 0.1 mL
+function medVolFor(o, wt) {
+  const d = medDoseFor(o, wt), c = rxConc(o.t);
+  return d && c ? { ml: Math.round(d / c.perMl * 10) / 10, mg: d } : null;
+}
 function medShownText(o, ctx) {
+  if (o.t.includes('{V}')) {
+    const v = medVolFor(o, ctx.wt);
+    return o.t.replace('{V}', v ? rxMlText(v.ml) + 'ml' : o.mgkg + ' mg/kg/dose');
+  }
   if (!o.t.includes('{D}')) return o.t;
   const d = medDoseFor(o, ctx.wt);
   return o.t.replace('{D}', d ? d + 'mg' : o.mgkg + ' mg/kg/dose');
@@ -2087,9 +2124,17 @@ function medCandidates(ctx) {
     const o = { t, ped: false, dx: Object.fromEntries(dx.split(/\s+/).filter(Boolean).map(w => [w, true])) };
     add(medKey(o), o, 'seed');
   });
+  else MED_PED_SEEDS.forEach(([t, mgkg, dx], i) => {
+    if (/\bdrops\b/i.test(t) && ctx.wt > 12) return;   // drops are for infants
+    const o = { t, ped: true, mgkg, dx: Object.fromEntries(dx.split(/\s+/).filter(Boolean).map(w => [w, true])) };
+    add(medKey(o), o, 'seed');
+    all.get(medKey(o)).seedRank = i;
+  });
   Object.entries(medOrdersDb).forEach(([key, o]) => { if (o && o.t && !!o.ped === ctx.ped) add(key, o, 'db'); });
   medMinedOrders().forEach(o => { if (!!o.ped === ctx.ped) add(o.key, o, 'ward'); });
-  return [...all.values()].filter(c => !medOrdersDb[c.key]?.hidden);
+  // a child's liquid order learned before it was weight-based ("250/5, 5ml" for every child) is never offered again
+  const fixedLiquid = c => c.ped && !c.t.includes('{V}') && rxConc(c.t) && rxLiquidVol(c.t, rxConc(c.t));
+  return [...all.values()].filter(c => !medOrdersDb[c.key]?.hidden && !fixedLiquid(c));
 }
 // the box being typed in → that patient's age / weight / diagnosis
 function medAcCtx(el) {
@@ -2099,7 +2144,7 @@ function medAcCtx(el) {
   }
   const v = id => document.getElementById(id)?.value || '';
   return medPatientCtx({ age: v('f-age'), ageUnit: v('f-age-unit'), admitType: currentAdmitType, ward: v('f-ward'),
-    weight: v('f-weight'), nbWeight: v('f-nbWeight'), admDx: v('f-admDx'), dx: v('f-dx') });
+    weight: v('f-weight'), nbWeight: v('f-nbWeight'), height: v('f-height'), sex: v('f-sex'), admDx: v('f-admDx'), dx: v('f-dx') });
 }
 // the line the caret is on: [start, end, prefix kept (stamp / bullet), the typed text before the caret]
 function medAcLine(el) {
@@ -2128,11 +2173,113 @@ function medAcHide(el) {
   if (box) box.style.display = 'none';
   medAc.items = []; medAc.idx = -1;
 }
+/* ===== IV FLUID RATES =====
+   Typing a fluid in the IVF box (or starting an order line with one) offers its rates, worked out for the patient:
+   "PNSS 500" → PNSS 500 mL at MR / MR + 30·60·90% / 2–10 cc/kg/hr / x 8·12 hrs / KVO.
+   MR = Holliday–Segar 4-2-1 (4 cc/kg/hr for the first 10 kg, 2 for the next 10, 1 for each kg above 20), capped at
+   100 cc/hr (2.4 L/day) for children and 120 cc/hr (~3 L/day) for adults. An adult whose weight is over 120% of the
+   ideal body weight (needs the height) is dosed by the IDEAL weight. Newborns get total fluids in cc/kg/day instead. */
+const IVF_MR_PLUS = [30, 60, 90];              // "MR + 30%" = 1.3 × MR
+const IVF_CC_KG_HR = [2, 3, 4, 5, 7, 10];
+const IVF_NB_TFR = [60, 80, 100, 120, 150];     // newborn total fluids, cc/kg/day
+const IVF_SHORT = { 'PNSS (0.9% NaCl)': 'PNSS', "PLR (Lactated Ringer's)": 'PLR' };
+function ivfFluids() {
+  const out = new Map();
+  allDrugs().filter(d => d.f === 'IV fluid').forEach(d => {
+    if (!out.has(d.g)) out.set(d.g, { g: d.g, name: IVF_SHORT[d.g] || d.g, sizes: [], keys: [d.g, ...(DRUG_ALIASES[d.g] || [])].map(k => k.toLowerCase()) });
+    const v = rxAmount(d.s); if (v && v.u === 'ml') out.get(d.g).sizes.push(v.v);
+  });
+  return [...out.values()];
+}
+function ivfVolText(ml) { return ml >= 1000 && ml % 1000 === 0 ? (ml / 1000) + ' L' : ml + ' mL'; }
+// Holliday–Segar hourly maintenance
+function ivfMR(wt) { return wt <= 10 ? 4 * wt : wt <= 20 ? 40 + 2 * (wt - 10) : 60 + (wt - 20); }
+// Devine ideal body weight (kg) from height (cm) and sex, or 0 when unknown
+function ivfIBW(ht, sex) {
+  if (!(ht >= 120)) return 0;
+  const female = /^f/i.test(sex || '');
+  return Math.max(0, (female ? 45.5 : 50) + 0.91 * (ht - 152.4));
+}
+// typed text → { fluid, vol, rest } once a whole fluid name is typed; { partial: [fluids] } while it's still being typed
+function ivfParse(q, allowPartial) {
+  const low = q.toLowerCase().replace(/\s+/g, ' ').trimStart();
+  let best = null;
+  ivfFluids().forEach(f => f.keys.forEach(k => {
+    if (low.startsWith(k) && !/[a-z0-9]/.test(low[k.length] || '') && (!best || k.length > best.k.length)) best = { f, k };
+  }));
+  if (best) {
+    const after = low.slice(best.k.length);
+    const m = after.match(/^\s*[,:\-]?\s*(\d+(?:\.\d+)?)\s*(ml|cc|l|liters?|litres?)?(?![a-z0-9.\/%])/);
+    const vol = m ? +m[1] * (/^l/.test(m[2] || '') || (!m[2] && +m[1] < 10) ? 1000 : 1) : 0;
+    return { fluid: best.f, vol, rest: (m ? after.slice(m[0].length) : after).trim() };
+  }
+  if (!allowPartial || low.length < 2 || /\d{2,}/.test(low)) return null;
+  const partial = ivfFluids().filter(f => f.keys.some(k => k.startsWith(low.trim())));
+  return partial.length ? { partial } : null;
+}
+// the rate options for one fluid + bottle, for this patient
+function ivfOptions(fluid, vol, ctx) {
+  const name = `${fluid.name} ${ivfVolText(vol)}`;
+  const opts = [];
+  const add = (rate, tag, sub) => {
+    rate = Math.round(rate);
+    if (!(rate > 0)) return;
+    const gtts = ctx.ped ? '' : `, ~${Math.round(rate / 3)} gtts/min`;
+    opts.push({ shown: `${name} at ${rate} cc/hr (${tag}${gtts})`, sub });
+  };
+  let wt = ctx.wt, wtNote = '';
+  if (wt && !ctx.ped) {
+    const ibw = ivfIBW(ctx.ht, ctx.sex);
+    if (ibw && wt > 1.2 * ibw) { wtNote = ` (ideal body weight; actual ${wt} kg)`; wt = Math.round(ibw); }
+  }
+  if (wt && ctx.nb) {
+    IVF_NB_TFR.forEach(t => add(t * wt / 24, `${t} cc/kg/day`, `${t} cc/kg/day × ${wt} kg ÷ 24 = ${Math.round(t * wt / 24)} cc/hr · newborn total fluids`));
+  } else if (wt) {
+    const cap = ctx.ped ? 100 : 120, raw = ivfMR(wt), mr = Math.min(cap, raw);
+    const mrWhy = `4-2-1 rule for ${wt} kg${wtNote} = ${Math.round(raw)} cc/hr` + (raw > cap ? ` → capped at ${cap} cc/hr (${ctx.ped ? '2.4' : '~3'} L/day max)` : '');
+    add(mr, 'MR', mrWhy);
+    IVF_MR_PLUS.forEach(p => add(mr * (1 + p / 100), `MR + ${p}%`, `MR ${Math.round(mr)} × ${1 + p / 100} = ${Math.round(mr * (1 + p / 100))} cc/hr`));
+    IVF_CC_KG_HR.forEach(c => add(c * wt, `${c} cc/kg/hr`, `${c} cc/kg/hr × ${wt} kg${wtNote}`));
+  }
+  [8, 12].forEach(h => add(vol / h, `x ${h} hrs`, `${ivfVolText(vol)} over ${h} hours`));
+  opts.push({ shown: `${name} KVO`, sub: 'to keep the vein open' });
+  if (!wt) opts.unshift({ shown: name, sub: 'Enter the patient\'s weight to get MR and cc/kg/hr rates', partial: true, hint: true });
+  return opts;
+}
+// the IVF suggestions for the typed text, or null when the line isn't an IV fluid
+function ivfAcItems(q, ctx, isIvfBox) {
+  const r = ivfParse(q, isIvfBox);
+  if (!r) return null;
+  if (r.partial) {
+    const out = [];
+    r.partial.forEach(f => [...new Set(f.sizes)].sort((a, b) => a - b).forEach(v =>
+      out.push({ shown: `${f.name} ${ivfVolText(v)}`, sub: 'pick, then choose the rate', partial: true })));
+    return out.slice(0, 12);
+  }
+  const sizes = r.fluid.sizes.length ? r.fluid.sizes : [1000];
+  const vol = r.vol || (ctx.ped ? (sizes.includes(500) ? 500 : Math.min(...sizes)) : (sizes.includes(1000) ? 1000 : Math.max(...sizes)));
+  let opts = ivfOptions(r.fluid, vol, ctx);
+  const restWords = medWords(r.rest);
+  if (restWords.length) opts = opts.filter(o => { const w = medWords(o.shown + ' ' + (o.sub || '')); return restWords.every(x => w.some(y => y.startsWith(x))); });
+  return opts;
+}
+function ivfAcRender(el, items) {
+  medAc.el = el; medAc.items = items.map(o => ({ ...o, ivf: true })); medAc.idx = -1;
+  const box = medAcList(el);
+  if (!medAc.items.length) { box.style.display = 'none'; return; }
+  box.innerHTML = medAc.items.map((s, i) => `<div class="med-ac-item" data-i="${i}" onpointerdown="event.preventDefault()" onclick="medAcPick(${i})">
+      <span class="med-ac-text">${esc(s.shown)}${s.sub ? `<span class="med-ac-sub">${esc(s.sub)}</span>` : ''}</span>
+      <span class="med-ac-tag${medAcCtx(el).ped ? ' ped' : ''}">IVF</span></div>`).join('')
+    + '<div class="med-ac-hint">Tab = use the top one · ↑↓ then Enter · Esc = close · keep typing (e.g. "mr", "5 cc") to narrow</div>';
+  box.style.display = '';
+}
 function medAcUpdate(el) {
   const ln = medAcLine(el);
   const q = ln.typed.trim();
   if (q.length < 2 || el.selectionStart !== el.selectionEnd || medAc.dismissed === ln.start + ':' + q.split(/\s+/)[0]) { medAcHide(el); return; }
   const ctx = medAcCtx(el);
+  const iv = ivfAcItems(q, ctx, el.id === 'f-ivf');
+  if (iv || el.id === 'f-ivf') { ivfAcRender(el, iv || []); return; }
   const qWords = medWords(q), qExp = medWords(expandMeds(q));
   const whole = medNorm(ln.whole);
   const scored = [];
@@ -2144,7 +2291,7 @@ function medAcUpdate(el) {
     if (!ok(qWords) && !ok(qExp)) return;
     const n = Object.keys(c.pts).length;
     const dxHit = ctx.dx.filter(w => c.dx[w]).length;
-    scored.push({ c, shown, n, dxHit, score: n + (dxHit ? 3 + dxHit : 0) + (c.seed ? 0.5 : 0) + (c.last ? Math.min(1, c.last / Date.now()) * 0.01 : 0) });
+    scored.push({ c, shown, n, dxHit, score: n + (dxHit ? 3 + dxHit : 0) + (c.seed ? 0.5 - (c.seedRank || 0) * 0.01 : 0) + (c.last ? Math.min(1, c.last / Date.now()) * 0.01 : 0) });
   });
   scored.sort((a, b) => b.score - a.score || a.shown.localeCompare(b.shown));
   medAc.el = el; medAc.items = scored.slice(0, 7); medAc.idx = -1;
@@ -2153,7 +2300,12 @@ function medAcUpdate(el) {
   box.innerHTML = medAc.items.map((s, i) => {
     const c = s.c;
     const sub = [
-      c.mgkg ? (ctx.wt ? `${c.mgkg} mg/kg/dose × ${ctx.wt} kg` : `${c.mgkg} mg/kg/dose — enter the weight to get the dose`) : '',
+      c.mgkg ? (!ctx.wt ? `${c.mgkg} mg/kg/dose — enter the weight to get the dose`
+        : (() => {
+            const d = medDoseFor(c, ctx.wt), max = medMaxMg(c.t), capped = max && c.mgkg * ctx.wt > max;
+            const v = c.t.includes('{V}') ? medVolFor(c, ctx.wt) : null;
+            return `${c.mgkg} mg/kg/dose × ${ctx.wt} kg = ${d} mg${capped ? ` (capped at the ${max} mg max)` : ''}` + (v ? ` = ${rxMlText(v.ml)} mL` : '');
+          })()) : '',
       s.n ? `ordered for ${s.n} patient${s.n > 1 ? 's' : ''}` : c.seed ? 'common order' : '',
       s.dxHit ? 'matches the diagnosis' : ''
     ].filter(Boolean).join(' · ');
@@ -2189,6 +2341,13 @@ function medAcPick(i) {
   const ln = medAcLine(el);
   const isLast = ln.end >= el.value.length;
   medAcHide(el);
+  if (s.ivf) {
+    // a fluid + bottle without a rate yet: keep the list open for the rates
+    const end = s.partial ? ' ' : (isLast && el.tagName === 'TEXTAREA' ? '\n' : '');
+    medReplaceRange(el, ln.start + ln.prefix.length, ln.end, s.shown + end);
+    if (s.partial) medAcUpdate(el);
+    return;
+  }
   medReplaceRange(el, ln.start + ln.prefix.length, ln.end, s.shown + (isLast ? '\n' : ''));
   if (!isLast) { const p = ln.start + ln.prefix.length + s.shown.length; el.setSelectionRange(p, p); }
   medAcHide(el);
@@ -2209,6 +2368,8 @@ function medAutoExpand(el, e) {
   const pos = el.selectionStart;
   const before = el.value.slice(0, pos - 1);
   const m = before.match(/([A-Za-z][A-Za-z0-9]*)$/); if (!m) return;
+  // the IVF box keeps fluid shorthand as typed, and "D5 " may still become "D5 0.3% NaCl" / "D5 LR"
+  if (el.id === 'f-ivf' || /^d5$/i.test(m[1])) return;
   const full = lookupMedAbbrev(m[1].toLowerCase());
   if (!full || full.toLowerCase() === m[1].toLowerCase()) return;
   // skip "(NAC)" written right after its own full name
@@ -2219,7 +2380,7 @@ function medAutoExpand(el, e) {
   el.setSelectionRange(np, np);
 }
 function initMedAutocomplete() {
-  ['f-meds', 'r-orders'].forEach(id => {
+  ['f-meds', 'r-orders', 'f-ivf'].forEach(id => {
     const el = document.getElementById(id); if (!el || el.dataset.medac) return;
     el.dataset.medac = '1';
     el.setAttribute('autocomplete', 'off');
@@ -4153,6 +4314,8 @@ const DRUG_DB_BASE = [
   // ---- from the dashboard EMR medicine list (outpatient) ----
   ['Paracetamol', 'Biogesic', 'Tablet', '500 mg', 'Analgesic/Antipyretic'],
   ['Paracetamol', 'Tempra', 'Syrup', '250 mg/5 mL', 'Analgesic/Antipyretic'],
+  ['Paracetamol', 'Tempra', 'Syrup', '120 mg/5 mL', 'Analgesic/Antipyretic'],
+  ['Paracetamol', 'Tempra', 'Drops', '100 mg/mL', 'Analgesic/Antipyretic'],
   ['Mefenamic acid', 'Dolfenal', 'Capsule', '500 mg', 'NSAID'],
   ['Ibuprofen', 'Advil', 'Tablet', '400 mg', 'NSAID'],
   ['Naproxen', 'Flanax', 'Tablet', '550 mg', 'NSAID'],
@@ -4453,6 +4616,30 @@ function rxAmount(str) {
   const n = rxNormUnit(m[2]);
   return n ? { v: parseFloat(m[1]) * n[1], u: n[0], text: m[0] } : null;
 }
+// a liquid's concentration: "250/5", "250mg/5ml", "250 mg/5 mL", "100mg/ml", "40 mg/mL" → { perMl, mg, ml, text, i }
+// ("40/5 mg" is a combination tablet, not a concentration, so a bare "a/b" must not be followed by a unit)
+function rxConc(str) {
+  const s = String(str || '');
+  const re = /(\d+(?:\.\d+)?)\s*(mg|mcg|g)?\s*\/\s*(\d+(?:\.\d+)?)?\s*(ml|cc)?(?![a-z0-9.\/])/gi;
+  let m;
+  while ((m = re.exec(s))) {
+    const num = parseFloat(m[1]), den = m[3] ? parseFloat(m[3]) : (m[4] ? 1 : 0);
+    if (!(num > 0) || !(den > 0)) continue;
+    if (!m[2] && !m[4] && ![5, 10, 15, 1].includes(den)) continue;   // bare "250/5" — only syrup-style volumes
+    if (!m[4] && /^\s*(mg|mcg|g|tabs?|caps?)\b/i.test(s.slice(m.index + m[0].length))) continue;
+    const mg = num * ({ g: 1000, mcg: 0.001 }[String(m[2] || '').toLowerCase()] || 1);
+    return { perMl: mg / den, mg, ml: den, text: m[0].trim(), i: m.index };
+  }
+  return null;
+}
+// the volume given per dose in a liquid order, ignoring the concentration ("250/5, 5ml q4h" → 5 mL)
+function rxLiquidVol(str, conc) {
+  let s = String(str || '');
+  if (conc) s = s.slice(0, conc.i) + ' '.repeat(conc.text.length) + s.slice(conc.i + conc.text.length);
+  const m = s.match(/(\d+(?:\.\d+)?)\s*(ml|cc)(?![a-z])/i);
+  return m ? { v: parseFloat(m[1]), text: m[0], i: m.index } : null;
+}
+function rxMlText(v) { return String(+(+v).toFixed(1)); }
 function rxRouteClass(t) {
   if (/\b(eye|eyes|ophth\w*|oint\w*|cream|topical)\b/.test(t)) return 'topical';
   if (/\bneb\w*/.test(t)) return 'neb';
@@ -4538,6 +4725,24 @@ function rxIvfBottles(t, volMl) {
   if ((m = t.match(/\b(?:x|q)\s*(\d+)\s*(?:h|hrs?|hours?)(?![a-z])/))) return Math.max(1, Math.ceil(24 / parseFloat(m[1])));
   return 1;
 }
+// IV fluid sig = how to regulate it, never the bottle size: "PNSS 1L x 8h" → "To run at 125 cc/hr (x 8 hrs)",
+// "D5LR 1L at 20 gtts/min" → "To run at 20 gtts/min", "D5 0.3 NaCl 500 mL at 46 cc/hr (MR)" → "To run at 46 cc/hr (MR)"
+function rxIvfSig(text, key, volMl) {
+  const t = text.toLowerCase();
+  const tag = (text.match(/\((?:full\s+)?mr[^)]*\)|\(\s*\d+(?:\.\d+)?\s*(?:cc|ml)\s*\/\s*kg[^)]*\)|\(x \d+ hrs[^)]*\)/i) || [''])[0];
+  const out = (s) => (s + (tag ? ' ' + tag : '')).trim();
+  let m;
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:cc|ml)\s*\/\s*(?:h|hr|hour)\b/))) return out(`To run at ${m[1]} cc/hr`);
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:ugtts?|µgtts?|mcgtts?|microgtts?|micro\s*gtts?)\s*\/?\s*min/))) return out(`To run at ${m[1]} µgtts/min`);
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:gtts?|drops?)\s*\/?\s*min/))) return out(`To run at ${m[1]} gtts/min`);
+  if (/\bkvo\b/.test(t)) return 'KVO';
+  m = t.match(/\b(?:to run (?:for )?|for |x\s*|q\s*)(\d+(?:\.\d+)?)\s*(?:h|hrs?|hours?)(?![a-z])/);
+  if (m && volMl && +m[1] > 0) return out(`To run at ${Math.round(volMl / +m[1])} cc/hr (x ${m[1]} hrs)`);
+  // anything else: the order as written, minus the fluid's name, its bottle size and the additives (they print on their own)
+  return rxSigFrom(text.split(/\s*\+\s*/)[0], key)
+    .replace(/^\s*\d+(?:\.\d+)?\s*(?:ml|cc|l)?(?![a-z0-9])\s*/i, '')
+    .replace(/^[\s,;:.\-–@]+/, '').replace(/^(?:at|@)\s+/i, '').trim();
+}
 function rxSigFrom(text, key) {
   const i = wordIndex(text.toLowerCase(), key);
   let rest = i >= 0 ? (text.slice(0, i) + ' ' + text.slice(i + key.length)) : text;
@@ -4608,10 +4813,15 @@ function parseRxLine(rawLine, depth) {
   // ---- IV fluids: bottles for one day, plus anything added to the bottle ----
   if (group.some(e => e.f === 'IV fluid')) {
     const parts = text.split(/\s*\+\s*/);
-    const vol = rxAmount(parts[0]);
-    const fluid = group.find(e => vol && rxAmount(e.s)?.u === 'ml' && Math.abs(rxAmount(e.s).v - vol.v) < 1) || group[0];
+    // the bottle: the amount right after the fluid's name — "PNSS 1L", "PNSS 500 mL", a bare "PNSS 500" (mL) or "PNSS 1" (L);
+    // never a rate ("46 cc/hr") written later on the line
+    const lowP = parts[0].toLowerCase(), at = wordIndex(lowP, hit.key);
+    const bm = (at >= 0 ? lowP.slice(at + hit.key.length) : lowP).match(/^\s*[,:\-]?\s*(\d+(?:\.\d+)?)\s*(ml|cc|l|liters?|litres?)?(?![a-z0-9.\/%])/);
+    const vol = bm ? { v: +bm[1] * (/^l/.test(bm[2] || '') || (!bm[2] && +bm[1] < 10) ? 1000 : 1), u: 'ml', text: bm[0].trim() } : null;
+    const fluid = group.find(e => vol && rxAmount(e.s)?.u === 'ml' && Math.abs(rxAmount(e.s).v - vol.v) < 1)
+      || (vol ? { ...group[0], s: vol.v >= 1000 && vol.v % 1000 === 0 ? vol.v / 1000 + ' L' : vol.v + ' mL' } : group[0]);
     const bottles = rxIvfBottles(low, rxAmount(fluid.s)?.v);
-    const items = [rxItem({ label: drugLabel(fluid), qty: bottles, sig: rxSigFrom(text, hit.key), src: rawLine,
+    const items = [rxItem({ label: drugLabel(fluid), qty: bottles, sig: rxIvfSig(text, hit.key, vol?.u === 'ml' ? vol.v : rxAmount(fluid.s)?.v), src: rawLine,
       calc: { entry: fluid, fixed: bottles }, info: bottles > 1 ? 'Bottles for one day at the ordered rate' : '' })];
     parts.slice(1).forEach(seg => {
       const h = findDrugIn(seg); if (!h) return;
@@ -4631,8 +4841,33 @@ function parseRxLine(rawLine, depth) {
   if (combo) return combo;
   // ---- medicines ----
   const after = text.slice(hit.i + hit.key.length);
+  // ---- liquids: "Paracetamol 250/5, 5ml q4h PRN" — the concentration picks the syrup / drops, the mL is the dose ----
+  const liquids = group.filter(e => FORM_CLASS[e.f] === 'liquid');
+  const route0 = rxRouteClass(low);
+  if (liquids.length && route0 !== 'inj' && !rxExplicitForm(after.toLowerCase())) {
+    const conc = rxConc(after), vol = rxLiquidVol(after, conc);
+    if (conc || (vol && !(rxAmount(after)?.u === 'mg' && !conc))) {
+      let entry = conc ? liquids.find(e => { const c = rxConc(e.s); return c && Math.abs(c.perMl - conc.perMl) < 1e-6; }) : liquids[0];
+      let note = '';
+      if (!entry) {
+        const f = /\bdrops?\b/i.test(after) ? 'Drops' : liquids[0].f;
+        entry = { g: hit.gen, b: '', f, s: `${rxMlText(conc.mg)} mg/${conc.ml === 1 ? '' : rxMlText(conc.ml) + ' '}mL` };
+        note = `This strength of ${hit.gen} isn't in the drug list — check the item`;
+      }
+      let sig = rxSigFrom(text, hit.key);
+      if (conc) sig = sig.replace(conc.text, ' ');
+      sig = sig.replace(/(\d+(?:\.\d+)?)\s*(?:ml|cc)(?![a-z])/gi, '$1 mL')
+        .replace(/\b(?:syrup|syr|suspension|susp|drops?|oral)\b\.?/gi, ' ')
+        .replace(/^[\s,;:.\-–()]+/, '').replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!/\b(po|p\.o\.?|orally|per orem|per ngt|via ngt|ngt)\b/i.test(sig)) sig = sig.replace(/^(\d+(?:\.\d+)?\s*mL)/, '$1 PO');
+      const isPrn = /\bprn\b/.test(low);
+      const calc = { entry, freq: rxFreq(low), days: rxDays(low), doseCount: rxDoseCount(low) };
+      calc.prn = isPrn && !calc.days && !calc.doseCount;
+      return [rxItem({ label: drugLabel(entry), sig, src: rawLine, calc, note, auto: !note })];
+    }
+  }
   const dose = rxAmount(after);
-  const cls = rxRouteClass(low), form = rxExplicitForm(after.toLowerCase());
+  const cls = route0, form = rxExplicitForm(after.toLowerCase());
   const entry = rxPickEntry(group, cls, form, dose);
   if (!entry) {
     return [rxItem({ label: [hit.gen, dose?.text].filter(Boolean).join(' '), sig: rxSigFrom(text, hit.key), src: rawLine, auto: false,
@@ -4919,7 +5154,10 @@ const RX_PER_SLIP = 6;
 const RX_PRINT_STYLE = `
   *{box-sizing:border-box}
   body{margin:0;font-family:Georgia,'Times New Roman',serif;color:#111}
-  .rx-slip{width:105mm;height:148mm;padding:6mm 7mm 5mm;display:flex;flex-direction:column;page-break-after:always;overflow:hidden}
+  /* A6 = 105 × 148 mm. The slip is kept a little smaller than the page so that a browser or printer that adds its own
+     margin can't push the doctor's signature onto a 2nd page. */
+  html,body{margin:0;padding:0}
+  .rx-slip{width:95mm;height:128mm;margin:0 auto;padding:3mm 3mm 1mm;display:flex;flex-direction:column;page-break-after:always;break-after:page;page-break-inside:avoid;break-inside:avoid;overflow:hidden}
   .rx-slip:last-child{page-break-after:auto}
   .rx-head{display:flex;align-items:center;gap:6pt;border-bottom:1.2pt solid #111;padding-bottom:4pt}
   .rx-head img{width:30pt;height:30pt;object-fit:contain}
@@ -4944,7 +5182,7 @@ const RX_PRINT_STYLE = `
   .rx-doc-name{font-size:8.4pt;font-weight:bold}
   .rx-doc-lic{font-size:6.8pt;color:#333;margin-top:1pt;line-height:1.35}
   .rx-page{font-size:6.6pt;color:#666}
-  @media print{@page{size:A6 portrait;margin:0}}`;
+  @media print{@page{size:A6 portrait;margin:6mm 4mm}}`;
 function rxDoctorName(n) {
   n = String(n || '').trim().replace(/^dr\.?\s+/i, '');
   return n ? n + ', M.D.' : '';
