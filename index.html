@@ -4759,6 +4759,19 @@ function wordIndex(t, key) {
   }
 }
 // the drug mentioned FIRST in the text (longest name wins at the same spot)
+// the rest of a drug's name written after the word that matched, so it stays out of the sig:
+// "Hyoscine N butylbromide 20mg IV" (matched "hyoscine") → "hyoscine n butylbromide"; "Ranitidine HCl 50mg" → "ranitidine hcl"
+const RX_SALT_WORDS = new Set(['sodium', 'potassium', 'hcl', 'hydrochloride', 'sulfate', 'sulphate', 'maleate', 'besylate',
+  'besilate', 'mesylate', 'succinate', 'tartrate', 'citrate', 'phosphate', 'acetate', 'bromide', 'butylbromide', 'trihydrate',
+  'monohydrate', 'disodium', 'fumarate', 'hyclate', 'dihydrate']);
+function rxWholeName(text, hit) {
+  if (drugIndex().groups.get(hit.gen)?.some(e => e.f === 'IV fluid')) return hit;
+  const parts = new Set(String(hit.gen).toLowerCase().split(/[^a-z0-9]+/).filter(w => w && !/^\d+$/.test(w)));
+  const low = String(text).toLowerCase();
+  let end = hit.i + hit.key.length, m;
+  while ((m = low.slice(end).match(/^[\s\-–]+([a-z][a-z0-9]*)(?![a-z0-9])/)) && (parts.has(m[1]) || RX_SALT_WORDS.has(m[1])) && !hit.key.split(/[^a-z0-9]+/).includes(m[1])) end += m[0].length;
+  return end === hit.i + hit.key.length ? hit : { ...hit, key: low.slice(hit.i, end) };
+}
 function findDrugIn(text) {
   const t = String(text || '').toLowerCase();
   let best = null;
@@ -4943,11 +4956,15 @@ function rxUnitsText(n) {
 }
 function rxOralSig(sig, form, perDose) {
   const unit = RX_ORAL_UNIT[form]; if (!unit) return sig;
-  let rest = String(sig || '')
-    .replace(/(\d),(\d{3})/g, '$1$2')
+  // a limit ("max 8 tabs/day") keeps its count — only the dose part loses the strength and count
+  const all = String(sig || '').replace(/(\d),(\d{3})/g, '$1$2');
+  const cut = all.search(/\b(?:max(?:imum)?|not to exceed|nte|up to)\b/i);
+  const tail = cut > 0 ? all.slice(cut).trim() : '';
+  let rest = (cut > 0 ? all.slice(0, cut) : all)
     .replace(/(\d+(?:\.\d+)?)\s*(mg|gm|g|mcg|ug|µg|iu|units?|meq)(?![a-z])\s*(\/\s*(tabs?|caps?|tablets?|capsules?))?/gi, ' ')
     .replace(/(\b\d+\s*\/\s*\d+|\b\d+(?:\.\d+)?|½|\bhalf|\bone|\btwo|\bthree|\bfour)?\s*(?<![a-z])(tabs?|tablets?|caps?|capsules?|sachets?)\b\.?/gi, ' ')
     .replace(/\s+/g, ' ').replace(/^[\s,;:.\-–]+/, '').trim();
+  if (tail) rest = (rest + ' ' + tail).replace(/\(\s+/g, '(').trim();
   const n = +perDose || 1;
   const count = `${rxUnitsText(n)} ${unit}${n > 1 ? 's' : ''}`;
   const hasRoute = /\b(po|p\.o\.?|orally|per orem|sl|sublingual|per ngt|via ngt|ngt|chewable|chew)\b/i.test(rest);
@@ -4970,6 +4987,7 @@ function parseRxLine(rawLine, depth) {
   const expanded = expandMeds(line);
   let hit = findDrugIn(expanded), text = expanded;
   if (!hit) { hit = findDrugIn(line); text = line; }
+  if (hit) hit = rxWholeName(text, hit);
   const low = text.toLowerCase();
   if (!hit) {
     // not in the drug list — offer it (unticked) only if it reads like a medicine order (it has a dose).
@@ -5418,6 +5436,8 @@ function rxPlainSig(sig, it) {
   R(/\bq\.?\s*(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours?)(?![a-z])\.?/gi, (m, n) => `every ${n} ${H(n)}`);
   R(/\bq\.?\s*(\d+)\s*(?:min|mins|minutes?)\b/gi, 'every $1 minutes');
   R(/\bq\.?\s*(\d+)\s*(?:days?|d)\b/gi, 'every $1 days');
+  R(/\bq\.?\s*(\d+)(?![\d.a-z%\/])/gi, (m, n) => `every ${n} ${H(n)}`);   // "q8" = every 8 hours
+  R(/\s*\/\s*(day|24\s*h(?:rs?|ours?)?)\b/gi, ' a day');   // "8 tabs/day" = 8 tabs a day
   R(/\b(?:od|o\.d\.|qd|q\.d\.|once daily|daily)\b(?!\s*\(?eye)/gi, eye ? 'in the right eye' : 'once a day');
   R(/\bou\b/gi, eye ? 'in both eyes' : 'OU');
   R(/\bos\b/gi, eye ? 'in the left eye' : 'OS');
