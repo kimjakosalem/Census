@@ -246,6 +246,7 @@ if ('serviceWorker' in navigator) {
   .rx-main input{width:100%}
   .rx-label{font-weight:600}
   .rx-note{font-size:11px;color:var(--text3);line-height:1.4}
+  .rx-plain-prev{font-size:11.5px;color:#7cc4f5;line-height:1.4;font-style:italic}
   .rx-qty-wrap{display:flex;align-items:center;gap:3px;flex-shrink:0}
   .rx-qty-wrap span{font-weight:700;color:var(--text3)}
   .rx-qty{width:52px;text-align:center}
@@ -1094,6 +1095,7 @@ if ('serviceWorker' in navigator) {
         </div>
         <div class="form-group" style="display:flex;align-items:flex-end">
           <label class="nb-check" style="margin-bottom:8px"><input type="checkbox" id="rx-brand"> Print brand names in ( )</label>
+          <label class="nb-check" style="margin:0 0 8px 8px" title="Spell out the sig on the printed Rx so the patient understands it: &quot;1 tab PO q4h PRN&quot; → &quot;Take 1 tablet by mouth every 4 hours as needed&quot;"><input type="checkbox" id="rx-plain" checked onchange="rxPlainChanged()"> Sig in plain words</label>
         </div>
       </div>
       <div class="form-group" id="rx-source-row" style="display:none;margin-bottom:6px">
@@ -5033,16 +5035,24 @@ function parseRxLine(rawLine, depth) {
   // a tablet / capsule order with no count ("Rosuvastatin 20 mg tab OD") is 1 tab of the strength ordered —
   // never "2 × 10 mg tabs". A strength the drug list doesn't carry is printed as ordered, flagged to check.
   let strengthNote = '';
-  if (entry && RX_ORAL_UNIT[entry.f] && dose && !rxCountGiven(low)) {
-    const same = e => { const a = rxAmount(e.s); return a && a.u === dose.u && Math.abs(a.v - dose.v) < 1e-9; };
-    const exact = group.find(e => e.f === entry.f && same(e)) || group.find(e => RX_ORAL_UNIT[e.f] && same(e));
+  // The mg written is the tablet's strength ("Omeprazole 40mg 1 cap" = a 40 mg cap, "Carvedilol 6.25mg ½ tab" = half a
+  // 6.25 mg tab) — never 1 × a smaller stocked cap. Only when that strength isn't stocked but the dose ÷ the count is
+  // ("Paracetamol 1g 2 tabs" = 2 × 500 mg) is the count taken as splitting the dose.
+  if (entry && RX_ORAL_UNIT[entry.f] && dose) {
+    const counted = rxCountGiven(low);
+    const n = counted ? rxUnitsPerDose(low, null, null) : 1;
+    const findStr = v => { const same = e => { const a = rxAmount(e.s); return a && a.u === dose.u && Math.abs(a.v - v) < 1e-6; };
+      return group.find(e => e.f === entry.f && same(e)) || group.find(e => RX_ORAL_UNIT[e.f] && same(e)); };
+    const exact = findStr(dose.v) || (counted && n > 0 && n !== 1 ? findStr(dose.v / n) : null);
     const str = rxAmount(entry.s);
     if (exact) entry = exact;
     // except where whole tabs of a stocked strength make up the dose (Paracetamol 1 g = 2 × 500 mg tabs)
-    else if (RX_MULTI_TAB_OK.has(hit.gen) && str && str.u === dose.u && str.v > 0 && Math.abs(dose.v / str.v - Math.round(dose.v / str.v)) < 1e-9) { /* keep: n tabs */ }
+    else if (!counted && RX_MULTI_TAB_OK.has(hit.gen) && str && str.u === dose.u && str.v > 0 && Math.abs(dose.v / str.v - Math.round(dose.v / str.v)) < 1e-9) { /* keep: n tabs */ }
     else {
-      entry = { ...entry, b: '', s: dose.text.replace(/(\d)\s*([a-zµ])/i, '$1 $2').replace(/\bgm\b/i, 'g'), id: undefined };
-      strengthNote = `${hit.gen} ${entry.s} isn't in the drug list — printed as ordered (1 ${RX_ORAL_UNIT[entry.f]}); check that the pharmacy carries it`;
+      const w = +dose.v.toFixed(3);
+      const sText = dose.u === 'mg' ? (w >= 1000 && w % 1000 === 0 ? w / 1000 + ' g' : w < 1 ? +(w * 1000).toFixed(1) + ' mcg' : w + ' mg') : dose.u === 'iu' ? w + ' IU' : w + ' ' + dose.u;
+      entry = { ...entry, b: '', s: sText, id: undefined };
+      strengthNote = `${hit.gen} ${entry.s} isn't in the drug list — printed as ordered (${rxUnitsText(n)} ${RX_ORAL_UNIT[entry.f]}${n > 1 ? 's' : ''}); check that the pharmacy carries it`;
     }
   }
   if (!entry) {
@@ -5219,6 +5229,7 @@ function rxSourceChanged() {
 }
 function openRxModal(patient, text, sourceLabel, sources, pick, doctor) {
   rxPatient = patient;
+  try { document.getElementById('rx-plain').checked = localStorage.getItem(RX_PLAIN_KEY) !== '0'; } catch (e) {}
   rxSources = sources || [];
   const row = document.getElementById('rx-source-row'), sel = document.getElementById('rx-source-select');
   doctor = doctor || ordersBy(patient, '');
@@ -5283,7 +5294,8 @@ function renderRxItems() {
         <input type="checkbox" ${it.on ? 'checked' : ''} onchange="rxSet(${i}, 'on', this.checked)" title="Print this item">
         <div class="rx-main">
           <input class="rx-label" list="rx-drug-list" value="${esc(it.label)}" onchange="rxLabelChanged(${i}, this.value)" placeholder="Medicine / supply">
-          <input class="rx-sig" value="${esc(it.sig)}" oninput="rxSet(${i}, 'sig', this.value, true)" placeholder="Sig (how to give it)">
+          <input class="rx-sig" value="${esc(it.sig)}" oninput="rxSet(${i}, 'sig', this.value, true); rxPlainPreview(${i})" placeholder="Sig (how to give it)">
+          <div class="rx-plain-prev" id="rx-plain-${i}">${rxPlainOn() && it.sig.trim() ? 'Prints as: ' + esc(rxPlainSig(expandMeds(it.sig.trim()), it)) : ''}</div>
           ${it.note || it.info || it.src ? `<div class="rx-note">${[it.note ? '⚠️ ' + esc(it.note) : '', it.info ? esc(it.info) : '', it.src ? 'Order: ' + esc(it.src) : ''].filter(Boolean).join(' · ')}</div>` : ''}
         </div>
         <div class="rx-qty-wrap"><span>#</span><input class="rx-qty" id="rx-qty-${i}" inputmode="numeric" value="${esc(it.qty)}" oninput="rxSet(${i}, 'qty', this.value, true)" onwheel="rxWheel(event, ${i})" title="Scroll or use the arrows to change">
@@ -5340,6 +5352,107 @@ function rxAddFromSearch() {
   renderRxItems();
 }
 
+/* ---- Sig in plain words (for the patient) ----
+   "1 tab PO q4h PRN for fever" → "Take 1 tablet by mouth every 4 hours as needed for fever",
+   "5 mL PO TID x 7 days" → "Take 5 mL by mouth 3 times a day for 7 days",
+   "1 nebule q6h" → "Nebulize 1 nebule every 6 hours", "To run at 125 cc/hr (x 8 hrs)" → "To run at 125 mL per hour (for 8 hours)".
+   Only the printed slip changes; the sig box keeps what the doctor wrote. */
+const RX_PLAIN_KEY = 'rxPlainSig_v1';
+function rxPlainOn() { const el = document.getElementById('rx-plain'); return el ? el.checked : true; }
+function rxPlainChanged() {
+  try { localStorage.setItem(RX_PLAIN_KEY, rxPlainOn() ? '1' : '0'); } catch (e) {}
+  renderRxItems();
+}
+function rxPlainPreview(i) {
+  const el = document.getElementById('rx-plain-' + i), it = rxItems[i]; if (!el || !it) return;
+  el.textContent = rxPlainOn() && it.sig.trim() ? 'Prints as: ' + rxPlainSig(expandMeds(it.sig.trim()), it) : '';
+}
+const RX_NUM_WORD = { 2: 'twice', 3: '3 times', 4: '4 times', 5: '5 times', 6: '6 times' };
+function rxPlainSig(sig, it) {
+  const form = it?.calc?.entry?.f || '';
+  const label = String(it?.label || '').toLowerCase();
+  const eye = /^eye/i.test(form) || /\beye\b|ophth/.test(label);
+  const cls = FORM_CLASS[form] || (/\b(tab|cap|sachet)\b/.test(label) ? 'oral' : /\b(syrup|suspension|drops)\b/.test(label) ? 'liquid' : /nebule/.test(label) ? 'neb' : '');
+  const plural = (n, w) => w + (parseFloat(String(n).replace('½', '0.5')) > 1 ? 's' : '');
+  const H = n => (+n === 1 ? 'hour' : 'hours');
+  let t = ' ' + String(sig).replace(/\s+/g, ' ').trim() + ' ';
+  const R = (re, to) => { t = t.replace(re, to); };
+  // counts and units
+  R(/(\d+\s*\/\s*\d+|\d+(?:\.\d+)?|½)\s*(?:tabs?|tablets?)\b\.?/gi, (m, n) => `${n} ${plural(n, 'tablet')}`);
+  R(/(\d+\s*\/\s*\d+|\d+(?:\.\d+)?|½)\s*(?:caps?|capsules?)\b\.?/gi, (m, n) => `${n} ${plural(n, 'capsule')}`);
+  R(/(\d+(?:\.\d+)?)\s*sachets?\b/gi, (m, n) => `${n} ${plural(n, 'sachet')}`);
+  R(/(\d+(?:\.\d+)?)\s*(?:nebs?|nebules?)\b/gi, (m, n) => `${n} ${plural(n, 'nebule')}`);
+  R(/(\d+(?:\.\d+)?)\s*(?:gtts?)\b(?!\s*\/)/gi, (m, n) => `${n} ${plural(n, 'drop')}`);
+  R(/(\d+(?:\.\d+)?)\s*(?:ugtts?|µgtts?|mcgtts?|microgtts?)\s*\/\s*min\b/gi, '$1 microdrops per minute');
+  R(/(\d+(?:\.\d+)?)\s*(?:gtts?|drops?)\s*\/\s*min\b/gi, '$1 drops per minute');
+  R(/(\d+(?:\.\d+)?)\s*(?:cc|ml)\s*\/\s*kg\s*\/\s*(?:hr|h|hour)\b/gi, '$1 mL per kg per hour');
+  R(/(\d+(?:\.\d+)?)\s*(?:cc|ml)\s*\/\s*(?:hr|h|hour)\b/gi, '$1 mL per hour');
+  R(/(\d+(?:\.\d+)?)\s*cc\b/gi, '$1 mL');
+  R(/(\d+(?:\.\d+)?)\s*ml\b/gi, '$1 mL');
+  R(/(\d+(?:\.\d+)?)\s*tsps?\b\.?/gi, (m, n) => `${n} ${plural(n, 'teaspoon')}`);
+  R(/(\d+(?:\.\d+)?)\s*tbsps?\b\.?/gi, (m, n) => `${n} ${plural(n, 'tablespoon')}`);
+  // how often
+  R(/\bq\.?\s*(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours?)(?![a-z])\.?/gi, (m, n) => `every ${n} ${H(n)}`);
+  R(/\bq\.?\s*(\d+)\s*(?:min|mins|minutes?)\b/gi, 'every $1 minutes');
+  R(/\bq\.?\s*(\d+)\s*(?:days?|d)\b/gi, 'every $1 days');
+  R(/\b(?:od|o\.d\.|qd|q\.d\.|once daily|daily)\b(?!\s*\(?eye)/gi, eye ? 'in the right eye' : 'once a day');
+  R(/\bou\b/gi, eye ? 'in both eyes' : 'OU');
+  R(/\bos\b/gi, eye ? 'in the left eye' : 'OS');
+  R(/\b(?:bid|b\.i\.d\.?)(?![a-z])/gi, 'twice a day');
+  R(/\b(?:tid|t\.i\.d\.?)(?![a-z])/gi, '3 times a day');
+  R(/\b(?:qid|q\.i\.d\.?)(?![a-z])/gi, '4 times a day');
+  R(/\b(\d)\s*x\s*(?:a\s*)?(?:day|daily)\b/gi, (m, n) => `${RX_NUM_WORD[n] || n + ' times'} a day`);
+  R(/\b(?:qhs|hs|h\.s\.)\b/gi, 'at bedtime');
+  R(/\bqam\b/gi, 'every morning');
+  R(/\bqpm\b/gi, 'every evening');
+  R(/\bprn\b/gi, 'as needed');
+  R(/\bstat\b/gi, 'now (right away)');
+  R(/\b(?:ac)\s+(breakfast|lunch|dinner|supper|meals?)\b/gi, 'before $1');
+  R(/\b(?:pc)\s+(breakfast|lunch|dinner|supper|meals?)\b/gi, 'after $1');
+  R(/\bac\b/gi, 'before meals');
+  R(/\bpc\b/gi, 'after meals');
+  // how long
+  R(/\(\s*x\s*(\d+(?:\.\d+)?)\s*(?:h|hrs?|hours?)\s*\)/gi, (m, n) => `(for ${n} ${H(n)})`);
+  R(/\bx\s*(\d+)\s*(?:days?|d)\b/gi, (m, n) => `for ${n} ${+n === 1 ? 'day' : 'days'}`);
+  R(/\bx\s*(\d+)\s*(?:weeks?|wks?)\b/gi, (m, n) => `for ${n} ${+n === 1 ? 'week' : 'weeks'}`);
+  R(/\bx\s*(\d+)\s*(?:months?|mos?)\b/gi, (m, n) => `for ${n} ${+n === 1 ? 'month' : 'months'}`);
+  R(/\bx\s*(\d+)\s*doses?\b/gi, (m, n) => `for ${n} ${+n === 1 ? 'dose' : 'doses'}`);
+  R(/\bx\s*(\d+(?:\.\d+)?)\s*(?:h|hrs?|hours?)\b/gi, (m, n) => `for ${n} ${H(n)}`);
+  R(/\b(\d+)\s*(?:mins?)\b\.?/gi, '$1 minutes');
+  R(/\b(\d+)\s*(?:hrs?)\b\.?/gi, (m, n) => `${n} ${H(n)}`);
+  // how it's given
+  R(/\b(?:po|p\.o\.?|per orem|orally)(?![a-z])/gi, 'by mouth');
+  R(/\b(?:sl|sublingual)\b/gi, 'under the tongue');
+  R(/\b(?:per|via|thru|through)\s+ngt\b/gi, 'through the feeding tube (NGT)');
+  R(/\bivtt\b/gi, 'through the IV line');
+  R(/\bivp\b/gi, 'by IV push');
+  R(/\b(?:iv|i\.v\.)(?![a-z])/gi, 'into the vein (IV)');
+  R(/\b(?:im|i\.m\.)(?![a-z])/gi, 'into the muscle (IM)');
+  R(/\b(?:sc|sq|subq|subcut)(?![a-z])/gi, 'under the skin');
+  R(/\bkvo\b/gi, 'slowly, to keep the vein open (KVO)');
+  R(/\(\s*anst\s*\)/gi, '(after a negative skin test)');
+  R(/\banst\b/gi, 'after a negative skin test');
+  R(/\bw\/o\b/gi, 'without');
+  R(/\bw\/\s*/gi, 'with ');
+  R(/\bsbp\b/gi, 'systolic blood pressure');
+  R(/\bbp\b/gi, 'blood pressure');
+  R(/\b(?:rbs|cbg|fbs)\b/gi, 'blood sugar');
+  R(/\b(?:hr)\s*(?=[<>≤≥]|\d)/gi, 'heart rate ');
+  // "as needed for systolic blood pressure > 160" → "as needed if the systolic blood pressure is above 160"
+  const OPS = { '>': 'above', '≥': 'at least', '>=': 'at least', '<': 'below', '≤': 'at most', '<=': 'at most' };
+  R(/\b(?:for|if)\s+(systolic blood pressure|blood pressure|blood sugar|heart rate|temperature|temp|t)\s*(>=|<=|≥|≤|>|<)\s*(\d+(?:\.\d+)?)/gi,
+    (m, what, op, n) => `if the ${/^t(emp)?$/i.test(what) ? 'temperature' : what} is ${OPS[op]} ${n}`);
+  // "2g" → "2 g", "750mg" → "750 mg"
+  R(/(\d)(mg|g|mcg|meq|iu|units?)\b/gi, '$1 $2');
+  t = t.replace(/\s+/g, ' ').trim();
+  // the verb the patient reads first
+  if (!/^(take|give|apply|instill|inhale|nebulize|dissolve|chew|insert|use|to run|run|regulate|inject|slowly|now|\d+ \w+ added)/i.test(t)) {
+    const verb = cls === 'oral' || cls === 'liquid' ? 'Take' : cls === 'neb' ? 'Nebulize' : cls === 'inhal' ? 'Inhale' : eye ? 'Instill' : cls === 'topical' ? 'Apply' : '';
+    if (verb) t = verb + ' ' + t;
+  }
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 /* ---- A6 print ---- */
 const RX_PER_SLIP = 6;
 const RX_PRINT_STYLE = `
@@ -5373,7 +5486,7 @@ const RX_PRINT_STYLE = `
   .rx-doc-name{font-size:8.4pt;font-weight:bold}
   .rx-doc-lic{font-size:6.8pt;color:#333;margin-top:1pt;line-height:1.35}
   .rx-page{font-size:6.6pt;color:#666}
-  @media print{@page{size:A6 portrait;margin:6mm 4mm}}`;
+  @media print{@page{size:105mm 148mm;margin:6mm 4mm}}`;   /* = A6; some Chrome versions ignore the "A6" keyword */
 function rxDoctorName(n) {
   n = String(n || '').trim().replace(/^dr\.?\s+/i, '');
   return n ? n + ', M.D.' : '';
@@ -5408,7 +5521,11 @@ function buildRxSlipsHTML(p, items, opts) {
     </div>`).join('');
 }
 async function printRx() {
-  const items = rxItems.filter(it => it.on && it.label.trim()).map(it => ({ ...it, label: it.label.trim(), sig: expandMeds(it.sig.trim()) }));
+  const plain = rxPlainOn();
+  const items = rxItems.filter(it => it.on && it.label.trim()).map(it => {
+    const sig = expandMeds(it.sig.trim());
+    return { ...it, label: it.label.trim(), sig: plain && sig ? rxPlainSig(sig, it) : sig };
+  });
   if (!items.length) { showToast('⚠️ Tick at least one item to print'); return; }
   const physician = document.getElementById('rx-physician').value.trim();
   const license = document.getElementById('rx-license').value.trim();
