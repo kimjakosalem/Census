@@ -5768,7 +5768,9 @@ const REQ_PRINT_STYLE = RX_PRINT_STYLE + `
   .req-title{text-align:center;font-size:10.5pt;font-weight:bold;letter-spacing:1pt;margin:5pt 0 2pt}
   .req-block{margin-top:4pt;font-size:8pt}
   .req-label{font-size:6.8pt;font-weight:bold;text-transform:uppercase;letter-spacing:.3pt;color:#555}
-  .req-dx{font-size:8.2pt;white-space:pre-line;min-height:10pt;max-height:30pt;overflow:hidden}
+  .req-dx{font-size:8.2pt;line-height:1.2;white-space:pre-line;min-height:10pt}
+  .req-dx.long{font-size:7.4pt}
+  .req-dx.longer{font-size:6.8pt}
   .req-tests{margin:2pt 0 0;padding:0;list-style:none;font-size:8.8pt}
   .req-tests li{display:flex;align-items:flex-end;gap:4pt;margin:0 0 4pt}
   .req-tests .req-name{white-space:nowrap;max-width:62%;overflow:hidden;text-overflow:ellipsis}
@@ -5782,6 +5784,11 @@ const REQ_PRINT_STYLE = RX_PRINT_STYLE + `
   .req-foot{display:flex;justify-content:space-between;align-items:flex-end;gap:8pt;margin-top:6pt}
   .req-mt{font-size:6.8pt;color:#333;text-align:center;min-width:32mm}
   .req-mt div{border-top:.6pt solid #111;margin-bottom:2pt;height:12pt}`;
+// the whole diagnosis always prints (the preliminary-result lines give way); a long one in smaller type
+function reqDxSize(dx) {
+  const lines = String(dx || '').split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 62)), 0);
+  return lines > 7 ? ' longer' : lines > 4 ? ' long' : '';
+}
 function buildReqSlipsHTML(cat, p, names, opts) {
   const logoUrl = new URL('logo.png', location.href).href;
   const img = reqIsImg(cat), per = img ? REQ_PER_SLIP_IMG : REQ_PER_SLIP;
@@ -5800,7 +5807,7 @@ function buildReqSlipsHTML(cat, p, names, opts) {
         <div class="rx-pt-row"><div class="rx-wide"><span>Name:</span> <b>${esc(p.name || '')}</b></div><div><span>Date:</span> ${esc(fmtDate(opts.date))}</div></div>
         <div class="rx-pt-row"><div><span>Age/Sex:</span> ${esc([age, (p.sex || '').charAt(0).toUpperCase()].filter(Boolean).join(', '))}</div><div class="rx-wide"><span>Ward/Bed:</span> ${esc(ward)}</div></div>
       </div>
-      <div class="req-block"><div class="req-label">${img ? 'Clinical history / impression' : 'Clinical impression'}</div><div class="req-dx">${esc(opts.dx || '')}</div></div>
+      <div class="req-block"><div class="req-label">${img ? 'Clinical history / impression' : 'Clinical impression'}</div><div class="req-dx${reqDxSize(opts.dx)}">${esc(opts.dx || '')}</div></div>
       <div class="req-block"><div class="req-label">${img ? 'Examination requested' : 'Tests requested — result'}</div>
         <ul class="req-tests${img ? ' req-img' : ''}">${list.map(n => `<li><span class="req-name">${esc(n)}</span>${img ? '' : '<span class="req-res"></span>'}</li>`).join('')}</ul></div>
       ${opts.remarks ? `<div class="req-remarks">Remarks: ${esc(opts.remarks)}</div>` : ''}
