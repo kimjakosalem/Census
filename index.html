@@ -4063,6 +4063,12 @@ function latestLogEntry(v) {
 // The order lines exactly as the printed Doctor's Order lists them (one <li> each).
 // d.orderKind picks an OB/newborn set; d.postpartumOnly (mother admitted in labor, now delivered)
 // starts with "Postpartum Orders:" instead of the admit/consent lines.
+// the IVF line of the Doctor's Order: "IVF: PNSS 1 L at 28 gtts/min (MR)", but a heplock alone is "Insert Heplock"
+function ivfOrderLine(ivf) {
+  const v = String(ivf || '').trim();
+  if (/^(?:insert\s+)?(?:heplock|hep\s*lock|heparin\s+lock|saline\s+lock)(?:\s+only)?\.?$/i.test(v)) return 'Insert Heplock';
+  return `IVF: ${v}`;
+}
 function doctorsOrderLines(d) {
   const set = ORDER_SETS[d.orderKind] || null;
   const bedOrWard = d.room || wardMap[d.ward]?.label || d.ward || '—';
@@ -4082,7 +4088,7 @@ function doctorsOrderLines(d) {
   const orderLines = [
     ...head,
     d.diet ? `Diet: ${d.diet}` : '',
-    d.ivf ? `IVF: ${d.ivf}` : '',
+    d.ivf ? ivfOrderLine(d.ivf) : '',
     d.labsOrdered ? `Diagnostics/Imaging: ${d.labsOrdered}` : '',
     d.meds ? `Therapeutics: ${expandMeds(d.meds)}` : '',
     d.plan ? expandMeds(d.plan) : '',
