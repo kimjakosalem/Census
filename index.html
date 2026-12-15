@@ -4827,6 +4827,9 @@ function rxDays(t) {
 }
 function rxDoseCount(t) { const m = t.match(/\bx\s*(\d+)\s*doses?\b/); return m ? +m[1] : null; }
 const RX_NUM_WORDS = { '½': 0.5, 'half': 0.5, 'one': 1, 'two': 2, 'three': 3, 'four': 4 };
+// medicines whose dose is commonly given as several tabs of the stocked strength (1 g = 2 × 500 mg) — every
+// other tablet order with no count is 1 tab of the strength ordered
+const RX_MULTI_TAB_OK = new Set(['Paracetamol']);
 // the order says how many tabs / caps / nebules / amps to give ("1 tab", "½ tab", "2 caps")
 function rxCountGiven(t) {
   return /(\d+\s*\/\s*\d+|\d+(?:\.\d+)?|½|half|one|two|three|four)\s*(tabs?|tablets?|caps?|capsules?|nebules?|nebs?|amps?|ampules?|ampoules?|vials?|sachets?|bottles?|pcs?|pieces?)\b/.test(t);
@@ -5033,7 +5036,10 @@ function parseRxLine(rawLine, depth) {
   if (entry && RX_ORAL_UNIT[entry.f] && dose && !rxCountGiven(low)) {
     const same = e => { const a = rxAmount(e.s); return a && a.u === dose.u && Math.abs(a.v - dose.v) < 1e-9; };
     const exact = group.find(e => e.f === entry.f && same(e)) || group.find(e => RX_ORAL_UNIT[e.f] && same(e));
+    const str = rxAmount(entry.s);
     if (exact) entry = exact;
+    // except where whole tabs of a stocked strength make up the dose (Paracetamol 1 g = 2 × 500 mg tabs)
+    else if (RX_MULTI_TAB_OK.has(hit.gen) && str && str.u === dose.u && str.v > 0 && Math.abs(dose.v / str.v - Math.round(dose.v / str.v)) < 1e-9) { /* keep: n tabs */ }
     else {
       entry = { ...entry, b: '', s: dose.text.replace(/(\d)\s*([a-zµ])/i, '$1 $2').replace(/\bgm\b/i, 'g'), id: undefined };
       strengthNote = `${hit.gen} ${entry.s} isn't in the drug list — printed as ordered (1 ${RX_ORAL_UNIT[entry.f]}); check that the pharmacy carries it`;
@@ -5208,22 +5214,25 @@ function rxSourceChanged() {
   const src = rxSources.find(x => x.key === document.getElementById('rx-source-select').value); if (!src) return;
   rxReadItems(src.text);
   document.getElementById('rx-source').textContent = 'From ' + src.label;
+  fillRxPhysicians(ordersBy(rxPatient || {}, src.key)); rxPhysicianChanged();
   renderRxItems();
 }
-function openRxModal(patient, text, sourceLabel, sources, pick) {
+function openRxModal(patient, text, sourceLabel, sources, pick, doctor) {
   rxPatient = patient;
   rxSources = sources || [];
   const row = document.getElementById('rx-source-row'), sel = document.getElementById('rx-source-select');
+  doctor = doctor || ordersBy(patient, '');
   if (rxSources.length) {
     const src = rxSources.find(x => x.key === pick) || rxSources[0];
     sel.innerHTML = rxSources.map(x => `<option value="${x.key}">${esc(x.label)}</option>`).join('');
     sel.value = src.key; text = src.text; sourceLabel = 'From ' + src.label;
+    doctor = ordersBy(patient, src.key);
   }
   row.style.display = rxSources.length > 1 ? '' : 'none';
   rxReadItems(text);
   document.getElementById('rx-title').textContent = '🖨️ Rx — ' + (patient.name || 'patient');
   document.getElementById('rx-source').textContent = sourceLabel || '';
-  fillRxPhysicians(patient.physician || currentDoctorName || '');
+  fillRxPhysicians(doctor);
   document.getElementById('rx-date').value = localDateStr(Date.now());
   rxPhysicianChanged();
   rxFillDrugList();
@@ -5233,6 +5242,15 @@ function openRxModal(patient, text, sourceLabel, sources, pick) {
   scrollModalTop('rx-modal');
 }
 function closeRxModal() { document.getElementById('rx-modal').classList.remove('open'); }
+// who wrote the orders being printed — the default prescribing / requesting physician:
+//   'round' → the doctor who saved this round (else whoever is logged in), 'adm' → the admitting physician,
+//   anything else (the Admit form, rounds, latest orders) → the doctor logged in now
+function ordersBy(p, kind) {
+  const me = currentDoctorName && STAFF_PHYSICIANS.concat(HOSPITAL_CHIEF).some(n => licKey(n) === licKey(currentDoctorName)) ? currentDoctorName : '';
+  if (kind === 'adm') return p.physician || me;
+  if (kind === 'round') return p.round?.by || me || p.physician || '';
+  return me || p.physician || '';
+}
 // every doctor on the staff roster (+ the Hospital Chief, + the patient's own physician if not on it)
 function fillRxPhysicians(selected, selId = 'rx-physician') {
   const sel = document.getElementById(selId);
@@ -5415,7 +5433,7 @@ function openRxFromHistory() {
   const id = document.getElementById('history-id').value;
   const { p } = findPatient(id); if (!p) return;
   const v = k => document.getElementById('hist-' + k)?.value.trim() || '';
-  openRxModal(p, [v('admIvf'), v('admMeds')].filter(Boolean).join('\n'), 'From the admitting orders (day 1)');
+  openRxModal(p, [v('admIvf'), v('admMeds')].filter(Boolean).join('\n'), 'From the admitting orders (day 1)', null, null, ordersBy(p, 'adm'));
 }
 // ℞ on a census / rounds card: the day-1 admitting orders, the latest orders, or this round's new orders
 function openRxFromCard(id, fromRounds) {
@@ -5496,17 +5514,18 @@ function reqReadItems(list) {
   reqItems = (list || []).map(n => String(n || '').trim()).filter(n => n && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()))
     .map(n => ({ name: n, cat: labCategoryOf(n), on: true }));
 }
-function openReqModal(patient, sources, pick) {
+function openReqModal(patient, sources, pick, doctorNow) {
   reqPatient = patient;
   reqSources = sources.length ? sources : [{ key: 'none', label: 'no labs on file — add them below', list: [] }];
   const src = reqSources.find(x => x.key === pick) || reqSources[0];
+  const doctor = doctorNow || ordersBy(patient, src.key);
   const sel = document.getElementById('req-source-select');
   sel.innerHTML = reqSources.map(x => `<option value="${x.key}">${esc(x.label)} (${x.list.length})</option>`).join('');
   sel.value = src.key;
   document.getElementById('req-source-row').style.display = reqSources.length > 1 ? '' : 'none';
   reqReadItems(src.list);
   document.getElementById('req-title').textContent = '🧪 Lab / Imaging request — ' + (patient.name || 'patient');
-  fillRxPhysicians(patient.physician || currentDoctorName || '', 'req-physician');
+  fillRxPhysicians(doctor, 'req-physician');
   reqPhysicianChanged();
   document.getElementById('req-date').value = localDateStr(Date.now());
   document.getElementById('req-dx').value = (patient.dx || patient.admDx || '').trim();
@@ -5522,6 +5541,7 @@ function closeReqModal() { document.getElementById('req-modal').classList.remove
 function reqSourceChanged() {
   const src = reqSources.find(x => x.key === document.getElementById('req-source-select').value); if (!src) return;
   reqReadItems(src.list); renderReqItems();
+  fillRxPhysicians(ordersBy(reqPatient || {}, src.key), 'req-physician'); reqPhysicianChanged();
 }
 function reqPhysicianChanged() {
   document.getElementById('req-license').value = licenseOf(document.getElementById('req-physician').value.trim());
@@ -5669,7 +5689,8 @@ function openReqFromRounds() {
   const sources = [];
   if (roundsNewLabs.length) sources.push({ key: 'round', label: 'labs ordered this round', list: [...roundsNewLabs] });
   if (currentLabsPending.length) sources.push({ key: 'pending', label: 'all pending labs', list: [...currentLabsPending] });
-  openReqModal({ ...p, dx: document.getElementById('r-dx').value.trim() || p.dx }, sources, 'round');
+  // the rounds window is open: whoever is logged in is writing these orders
+  openReqModal({ ...p, dx: document.getElementById('r-dx').value.trim() || p.dx }, sources, 'round', ordersBy(p, ''));
 }
 
 /* ===== DOCTOR'S ORDER → iHOMIS (one box per line) =====
@@ -5869,6 +5890,7 @@ async function saveRoundsNotes() {
     return;
   }
   const round = { status:'pending', pending, visitedAt: Date.now() };
+  if (currentDoctorName) round.by = currentDoctorName;   // who wrote this round's orders — the Rx / request default to them
   if (p.round?.chartedAt) round.chartedAt = p.round.chartedAt;
   if (p.round?.fresh) round.fresh = p.round.fresh;   // keep this round's highlights through a re-chart
   if (ivfNew != null && ivfNew !== ivfBefore) { round.ivfBefore = ivfBefore; round.ivfSet = ivfNew; }
