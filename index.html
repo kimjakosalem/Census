@@ -1959,12 +1959,22 @@ function medHash(str) {
 // a pediatric order is stored as a template + mg/kg, so "750mg for 15 kg" and "1g for 20 kg" are one order
 // (rounded to the nearest 1 mg/kg from 10–30 so a 12 mg/kg Paracetamol stays 12, not 10 or 15)
 function medNiceMgKg(v) { return v >= 30 ? Math.round(v / 5) * 5 : v >= 10 ? Math.round(v) : v >= 1 ? Math.round(v * 2) / 2 : Math.round(v * 100) / 100; }
-// starter pediatric orders, dosed per kg ({D} = the mg dose, {V} = the mL of the liquid named in the order)
+// starter pediatric orders, dosed per kg ({D} = the mg dose, {V} = the mL of the liquid named in the order).
+// [order, mg/kg/dose, diagnosis words, tier] — a tiered drug shows its usual dose first, then the min and the max,
+// for each syrup / drops, above any order the ward has written for that same drug + concentration
 const MED_PED_SEEDS = [
-  ['Paracetamol 250mg/5ml, {V} q4h PRN for fever', 12, ''],
-  ['Paracetamol 120mg/5ml, {V} q4h PRN for fever', 12, ''],
-  ['Paracetamol drops 100mg/ml, {V} q4h PRN for fever', 12, ''],
+  ['Paracetamol 250mg/5ml, {V} q4h PRN for fever', 12, '', 'usual'],
+  ['Paracetamol 250mg/5ml, {V} q4h PRN for fever', 10, '', 'min'],
+  ['Paracetamol 250mg/5ml, {V} q4h PRN for fever', 15, '', 'max'],
+  ['Paracetamol 120mg/5ml, {V} q4h PRN for fever', 12, '', 'usual'],
+  ['Paracetamol 120mg/5ml, {V} q4h PRN for fever', 10, '', 'min'],
+  ['Paracetamol 120mg/5ml, {V} q4h PRN for fever', 15, '', 'max'],
+  ['Paracetamol drops 100mg/ml, {V} q4h PRN for fever', 12, '', 'usual'],
+  ['Paracetamol drops 100mg/ml, {V} q4h PRN for fever', 10, '', 'min'],
+  ['Paracetamol drops 100mg/ml, {V} q4h PRN for fever', 15, '', 'max'],
 ];
+// drug + concentration of a liquid order ("Paracetamol|50") — a learned order of a tiered seed's liquid folds into it
+function medLiquidId(t) { const h = findDrugIn(t), c = rxConc(t); return h && c ? h.gen + '|' + c.perMl : ''; }
 // starter newborn (first month) antibiotic orders, dosed per kg of the birth / current weight — AAP Red Book neonatal
 // dosing; the note says which babies each one is for. [order, mg/kg/dose, diagnosis words, note]
 const MED_NB_SEEDS = [
@@ -2171,15 +2181,29 @@ function medCandidates(ctx) {
       add(medKey(o), o, 'seed');
       Object.assign(all.get(medKey(o)), { seedRank: i, note });
     });
-    MED_PED_SEEDS.forEach(([t, mgkg, dx], i) => {
+    MED_PED_SEEDS.forEach(([t, mgkg, dx, tier], i) => {
     if (/\bdrops\b/i.test(t) && ctx.wt > 12) return;   // drops are for infants
     const o = { t, ped: true, mgkg, dx: Object.fromEntries(dx.split(/\s+/).filter(Boolean).map(w => [w, true])) };
     add(medKey(o), o, 'seed');
-    all.get(medKey(o)).seedRank = i;
+    Object.assign(all.get(medKey(o)), { seedRank: i, tier: tier || '', liq: tier ? medLiquidId(t) : '' });
     });
   }
-  Object.entries(medOrdersDb).forEach(([key, o]) => { if (o && o.t && !!o.ped === ctx.ped) add(key, o, 'db'); });
-  medMinedOrders().forEach(o => { if (!!o.ped === ctx.ped) add(o.key, o, 'ward'); });
+  // a child's order for a tiered seed's liquid ("Paracetamol 250/5, {V} q4h" at 10 mg/kg) counts toward the seed
+  // of the same mg/kg, and isn't listed again on its own — so each syrup shows just its usual / min / max
+  const tiered = [...all.values()].filter(c => c.tier && c.liq);
+  const fold = (key, o, src) => {
+    if (ctx.ped && o.ped && tiered.length && String(o.t).includes('{V}')) {
+      const liq = medLiquidId(o.t), same = liq && tiered.filter(c => c.liq === liq);
+      if (same && same.length) {
+        const c = same.find(x => x.mgkg === o.mgkg);
+        if (c) { Object.assign(c.pts, o.pts || {}); Object.assign(c.dx, o.dx || {}); c.last = Math.max(c.last, o.last || 0); }
+        return;
+      }
+    }
+    add(key, o, src);
+  };
+  Object.entries(medOrdersDb).forEach(([key, o]) => { if (o && o.t && !!o.ped === ctx.ped && !(o.hidden && tiered.some(c => c.key === key))) fold(key, o, 'db'); });
+  medMinedOrders().forEach(o => { if (!!o.ped === ctx.ped) fold(o.key, o, 'ward'); });
   // every medicine in the drug list too, so a drug nobody has ordered yet ("rosu") still shows —
   // unless the ward already has a written order for that same drug + strength
   const written = [...all.values()].map(c => medNorm(c.t));
@@ -2458,18 +2482,20 @@ function medAcUpdate(el) {
     if (!ok(qWords) && !ok(qExp)) return;
     const n = Object.keys(c.pts).length;
     const dxHit = ctx.dx.filter(w => c.dx[w]).length;
-    scored.push({ c, shown, n, dxHit, score: (c.list ? 0.1 + (ctx.ped && c.liquid ? 0.05 : 0) : 0) + n + (dxHit ? 3 + dxHit : 0) + (c.seed ? 0.5 - (c.seedRank || 0) * 0.01 : 0) + (c.last ? Math.min(1, c.last / Date.now()) * 0.01 : 0) });
+    scored.push({ c, shown, n, dxHit, score: c.tier ? 100 - (c.seedRank || 0) * 0.01 : (c.list ? 0.1 + (ctx.ped && c.liquid ? 0.05 : 0) : 0) + n + (dxHit ? 3 + dxHit : 0) + (c.seed ? 0.5 - (c.seedRank || 0) * 0.01 : 0) + (c.last ? Math.min(1, c.last / Date.now()) * 0.01 : 0) });
   });
   scored.sort((a, b) => b.score - a.score || a.shown.localeCompare(b.shown));
   // "Rosuvastatin 10mg 1 tab OD" and "Rosuvastatin 10 mg tab, 1 tab PO OD" read the same now — show it once
   const seenShown = new Set();
   const unique = scored.filter(x => { const k = medNorm(x.shown); if (seenShown.has(k)) return false; seenShown.add(k); return true; });
-  medAc.el = el; medAc.items = unique.slice(0, 7); medAc.idx = -1;
+  // room for the usual / min / max of every syrup / drops a tiered drug comes in
+  medAc.el = el; medAc.items = unique.slice(0, Math.max(7, unique.filter(x => x.c.tier).length)); medAc.idx = -1;
   const box = medAcList(el);
   if (!medAc.items.length) { box.style.display = 'none'; return; }
   box.innerHTML = medAc.items.map((s, i) => {
     const c = s.c;
     const sub = [
+      ({ usual: 'Usual dose', min: 'Min dose', max: 'Max dose' })[c.tier] || '',
       c.mgkg ? (!ctx.wt ? `${c.mgkg} mg/kg/dose — enter the weight to get the dose`
         : (() => {
             const d = medDoseFor(c, ctx.wt), max = medMaxMg(c.t), capped = max && c.mgkg * ctx.wt > max;
@@ -2477,7 +2503,7 @@ function medAcUpdate(el) {
             return `${c.mgkg} mg/kg/dose × ${ctx.wt} kg = ${d} mg${capped ? ` (capped at the ${max} mg max)` : ''}` + (v ? ` = ${rxMlText(v.ml)} mL` : '');
           })()) : '',
       c.note || '',
-      s.n ? `ordered for ${s.n} patient${s.n > 1 ? 's' : ''}` : c.seed ? (c.note ? '' : 'common order') : c.list ? 'from the drug list — add the route / frequency' : '',
+      s.n ? `ordered for ${s.n} patient${s.n > 1 ? 's' : ''}` : c.seed ? (c.note || c.tier ? '' : 'common order') : c.list ? 'from the drug list — add the route / frequency' : '',
       s.dxHit ? 'matches the diagnosis' : ''
     ].filter(Boolean).join(' · ');
     return `<div class="med-ac-item" data-i="${i}" onpointerdown="event.preventDefault()" onclick="medAcPick(${i})">
