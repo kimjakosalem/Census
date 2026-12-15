@@ -2295,6 +2295,86 @@ function ivfAcItems(q, ctx, isIvfBox) {
   if (restWords.length) opts = opts.filter(o => { const w = medWords(o.shown + ' ' + (o.sub || '')); return restWords.every(x => w.some(y => y.startsWith(x))); });
   return opts;
 }
+/* ---- IVF changes written in a round's New Orders → the patient's current IVF ----
+   "Decrease IVF to KVO", "Regulate IVF at 20 gtts/min", "Shift IVF to D5LR 1L x 8h", "PNSS 500 mL at 46 cc/hr (MR)",
+   "Consume present IVF then KVO", "D/C IVF, heplock". Lines are read in order; "then" keeps the last step.
+   Returns the new IVF text, or null when the orders don't touch the IVF. */
+// the first IV fluid named in the text: { i, key, f } (word boundaries, longest name at the same spot)
+function ivfFind(text) {
+  const t = String(text || '').toLowerCase().replace(/\s+/g, ' ');
+  let best = null;
+  ivfFluids().forEach(f => f.keys.forEach(k => {
+    const i = wordIndex(t, k);
+    if (i >= 0 && (!best || i < best.i || (i === best.i && k.length > best.key.length))) best = { i, key: k, f };
+  }));
+  return best;
+}
+// "PNSS 1 L at 100 cc/hr (MR)" → "PNSS 1 L" (the fluid, bottle and additives, without the rate)
+function ivfBase(cur) {
+  cur = String(cur || '').trim();
+  const hit = ivfFind(cur); if (!hit) return '';
+  const s = cur.replace(/\s+/g, ' ');
+  const m = s.slice(hit.i).search(/\s(?:at|@|to run|x\s*\d|for\s+\d|kvo\b|regulate|\d+(?:\.\d+)?\s*(?:cc|ml)\s*\/|\d+(?:\.\d+)?\s*(?:u|µ|mc|micro)?\s*gtts|\()/i);
+  return (m < 0 ? s : s.slice(0, hit.i + m)).replace(/[\s,;:\-–]+$/, '').trim();
+}
+// the rate in an order: "KVO", "at 30 cc/hr", "at 20 gtts/min", "x 8 hrs" (+ a "(MR)" / "(3 cc/kg/hr)" tag), or ''
+function ivfRateText(seg) {
+  const t = seg.toLowerCase();
+  const tag = (seg.match(/\((?:full\s+)?mr[^)]*\)|\(\s*\d+(?:\.\d+)?\s*(?:cc|ml)\s*\/\s*kg[^)]*\)/i) || [''])[0];
+  const out = r => (r + (tag ? ' ' + tag : '')).trim();
+  let m;
+  if (/\bkvo\b/.test(t)) return 'KVO';
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:cc|ml)\s*\/\s*(?:h|hr|hour)\b/))) return out(`at ${m[1]} cc/hr`);
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:ugtts?|µgtts?|mcgtts?|microgtts?|micro\s*gtts?)\s*\/?\s*min/))) return out(`at ${m[1]} µgtts/min`);
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:gtts?|drops?)\s*\/?\s*min/))) return out(`at ${m[1]} gtts/min`);
+  if ((m = t.match(/\b(?:to run (?:for )?|for |x\s*)(\d+(?:\.\d+)?)\s*(?:h|hrs?|hours?)(?![a-z])/))) return out(`x ${m[1]} hrs`);
+  return '';
+}
+// words that may come before a fluid's name in an IVF order ("Shift IVF to", "Hook", "Follow with", "Next bottle:")
+const IVF_LEAD = /^(?:\s|[:;,.\-–]|please|shift(?:ed)?|change|switch|start|hook|give|regulate|decrease|increase|follow(?:ed)?|up|with|next|bottle|to|ivf|iv|fluids?|then|and|present|current|the|from|run|may)*$/i;
+function ivfFromOrders(cur, ordersText) {
+  let ivf = String(cur || '').trim(), changed = false;
+  String(ordersText || '').split('\n').forEach(raw => {
+    let line = raw.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '').trim();
+    if (!line) return;
+    const low0 = line.toLowerCase();
+    const mentionsIvf = /\b(ivf|iv fluids?|kvo|heplock|hep lock|saline lock|heparin lock)\b/.test(low0);
+    if (!mentionsIvf && !ivfFind(line)) return;
+    // stopped
+    if (/\b(heplock|hep lock|saline lock|heparin lock)\b/.test(low0)) { ivf = 'Heplock'; changed = true; return; }
+    if (/^(continue|cont\.?)\b/.test(low0) && !ivfRateText(line) && !/\bthen\b/.test(low0)) return;
+    // the last step of "consume present IVF then …"
+    const seg = line.split(/\bthen\b/i).pop().trim();
+    if (/(?:^|[^a-z])(d\/c|dc|discontinue|discontinued|stop|remove|off)\b/i.test(seg) && /\b(ivf|iv fluids?)\b/.test(low0) && !ivfFind(seg)) { ivf = 'D/C'; changed = true; return; }
+    // a whole new fluid + bottle: "Shift IVF to D5LR 1L x 8h", "PNSS 500 mL at 46 cc/hr (MR)"
+    const pieces = seg.split(/\bto\b(?!\s+run)/i);
+    for (let n = pieces.length - 1; n >= 0; n--) {
+      const piece = pieces[n], hit = ivfFind(piece);
+      if (!hit) continue;
+      const flat = piece.replace(/\s+/g, ' ');
+      if (!IVF_LEAD.test(flat.slice(0, hit.i))) break;
+      const after = flat.slice(hit.i + hit.key.length);
+      if (/^\s*[,:\-]?\s*\d+(?:\.\d+)?\s*(?:ml|cc|l|liters?|litres?)?(?![a-z0-9.\/%])/i.test(after)) {
+        ivf = flat.slice(hit.i).replace(/[\s,;.]+$/, '').trim();
+        // spell the fluid as the IVF box does ("pnss" → "PNSS")
+        ivf = hit.f.name + ivf.slice(hit.key.length);
+        changed = true; return;
+      }
+      break;
+    }
+    // a new rate for the running fluid: "Decrease IVF to KVO", "Regulate D5LR at 30 cc/hr"
+    const named = ivfFind(seg);
+    const leadOk = named && IVF_LEAD.test(seg.replace(/\s+/g, ' ').slice(0, named.i));
+    if (!mentionsIvf && !leadOk) return;
+    const rate = ivfRateText(seg); if (!rate) return;
+    // the fluid named in the order wins over a different one running now
+    const curFluid = ivfFind(ivf);
+    const base = leadOk && (!curFluid || curFluid.f.g !== named.f.g) ? named.f.name : ivfBase(ivf);
+    ivf = (base ? base + ' ' : '') + rate;
+    changed = true;
+  });
+  return changed ? ivf : null;
+}
 function ivfAcRender(el, items) {
   medAc.el = el; medAc.items = items.map(o => ({ ...o, ivf: true })); medAc.idx = -1;
   const box = medAcList(el);
@@ -5718,6 +5798,13 @@ async function saveRoundsNotes() {
   if (newMgh !== !!p.mgh) moved.mgh = newMgh;
   // the med tracker is live too — a started/stopped course shows on the card right away
   if (JSON.stringify(currentAbx) !== JSON.stringify(p.abx || {})) moved.abx = Object.keys(currentAbx).length ? currentAbx : null;
+  // an IVF change in New Orders ("Decrease IVF to KVO") updates the card's IVF right away. Worked out from
+  // the IVF the patient had before this round, so saving the round again (or deleting the line) stays right.
+  const r0 = p.round || {};
+  const ivfBefore = r0.ivfSet != null && (p.ivf || '') === r0.ivfSet ? (r0.ivfBefore || '') : (p.ivf || '');
+  const ivfNew = ivfFromOrders(ivfBefore, pending.orders);
+  const ivfNow = ivfNew != null ? ivfNew : ivfBefore;
+  if (ivfNow !== (p.ivf || '')) moved.ivf = ivfNow;
   if (Object.keys(moved).length && !(await updateLivePatient(id, moved))) { closeRoundsModal(); return; }
   closeRoundsModal();
   const hasContent = pending.ss || pending.dx || pending.labsOrdered || pending.labsPending.length || pending.labs || pending.orders || pending.plan || pending.remarks;
@@ -5730,9 +5817,11 @@ async function saveRoundsNotes() {
   const round = { status:'pending', pending, visitedAt: Date.now() };
   if (p.round?.chartedAt) round.chartedAt = p.round.chartedAt;
   if (p.round?.fresh) round.fresh = p.round.fresh;   // keep this round's highlights through a re-chart
+  if (ivfNew != null && ivfNew !== ivfBefore) { round.ivfBefore = ivfBefore; round.ivfSet = ivfNew; }
   if (!(await updateLivePatient(id, { round }))) return;
   medLearn(id, { ...p, dx: pending.dx || p.dx }, pending.orders);
-  showToast('Notes saved — chart in IHOMIS, then mark Charted');
+  showToast(moved.ivf != null ? `Notes saved · IVF now: ${moved.ivf || '—'} — chart in IHOMIS, then mark Charted`
+                              : 'Notes saved — chart in IHOMIS, then mark Charted', moved.ivf != null ? 3500 : undefined);
 }
 
 // merge one patient's pending notes into their record (returns the update object, or null if nothing pending)
@@ -5762,6 +5851,7 @@ function chartUpdate(p) {
   if ((pend.sx || '').trim()) upd.lastSx = pend.sx.trim();
   if ((pend.signs || '').trim()) upd.lastSigns = pend.signs.trim();
   upd.round = { status:'charted', chartedAt: Date.now(), fresh };
+  if (p.round?.ivfSet != null) { upd.round.ivfSet = p.round.ivfSet; upd.round.ivfBefore = p.round.ivfBefore || ''; }
   return upd;
 }
 
@@ -6158,7 +6248,12 @@ function demoLine(p) {
 // current Diet / IVF / weight — shown under the Dx on both the census and rounds cards
 function dietIvfWtRowsHTML(p) {
   const row = (lbl, v) => v ? `<div class="card-field"><span class="field-label">${lbl}</span><span class="field-value">${esc(v)}</span></div>` : '';
-  return row('Diet', (p.diet||'').trim()) + row('IVF', (p.ivf||'').trim()) + row('Wt', p.weight ? p.weight + ' kg' : '');
+  // an IVF changed in this round's New Orders is highlighted until the next New Round
+  const ivf = (p.ivf||'').trim();
+  const ivfRow = ivf && p.round?.ivfSet != null && ivf === p.round.ivfSet.trim()
+    ? `<div class="card-field"><span class="field-label">IVF</span><span class="field-value"><span class="fresh-chart" title="Changed in this round's orders${p.round.ivfBefore ? ' — was: ' + esc(p.round.ivfBefore) : ''}">${esc(ivf)}</span></span></div>`
+    : row('IVF', ivf);
+  return row('Diet', (p.diet||'').trim()) + ivfRow + row('Wt', p.weight ? p.weight + ' kg' : '');
 }
 
 /* ===== FILTER ===== */
