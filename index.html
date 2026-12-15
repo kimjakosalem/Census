@@ -1965,6 +1965,15 @@ const MED_PED_SEEDS = [
   ['Paracetamol 120mg/5ml, {V} q4h PRN for fever', 12, ''],
   ['Paracetamol drops 100mg/ml, {V} q4h PRN for fever', 12, ''],
 ];
+// starter newborn (first month) antibiotic orders, dosed per kg of the birth / current weight — AAP Red Book neonatal
+// dosing; the note says which babies each one is for. [order, mg/kg/dose, diagnosis words, note]
+const MED_NB_SEEDS = [
+  ['Ampicillin {D} IV q8h', 50, 'sepsis pneumonia', '≥35 wks AOG, 0–7 days old'],
+  ['Ampicillin {D} IV q12h', 50, 'sepsis pneumonia', '≤34 wks AOG, 0–7 days old'],
+  ['Ampicillin {D} IV q6h', 50, 'sepsis pneumonia', '≥35 wks AOG, 8–28 days old'],
+  ['Gentamicin {D} IV q24h', 4, 'sepsis pneumonia', '≥35 wks AOG, 0–7 days old'],
+  ['Gentamicin {D} IV q24h', 5, 'sepsis pneumonia', '≥35 wks AOG, 8–28 days old'],
+];
 // most a single pediatric dose may come to, whatever the weight (mg) — the adult dose
 const MED_PED_MAX_MG = { 'Paracetamol': 500 };
 function medKey(o) { return (o.ped ? 'p_' : 'a_') + medHash(medNorm(o.t) + (o.mgkg ? '|' + o.mgkg : '')); }
@@ -2156,12 +2165,19 @@ function medCandidates(ctx) {
     const o = { t, ped: false, dx: Object.fromEntries(dx.split(/\s+/).filter(Boolean).map(w => [w, true])) };
     add(medKey(o), o, 'seed');
   });
-  else MED_PED_SEEDS.forEach(([t, mgkg, dx], i) => {
+  else {
+    if (ctx.nb) MED_NB_SEEDS.forEach(([t, mgkg, dx, note], i) => {
+      const o = { t, ped: true, mgkg, dx: Object.fromEntries(dx.split(/\s+/).filter(Boolean).map(w => [w, true])) };
+      add(medKey(o), o, 'seed');
+      Object.assign(all.get(medKey(o)), { seedRank: i, note });
+    });
+    MED_PED_SEEDS.forEach(([t, mgkg, dx], i) => {
     if (/\bdrops\b/i.test(t) && ctx.wt > 12) return;   // drops are for infants
     const o = { t, ped: true, mgkg, dx: Object.fromEntries(dx.split(/\s+/).filter(Boolean).map(w => [w, true])) };
     add(medKey(o), o, 'seed');
     all.get(medKey(o)).seedRank = i;
-  });
+    });
+  }
   Object.entries(medOrdersDb).forEach(([key, o]) => { if (o && o.t && !!o.ped === ctx.ped) add(key, o, 'db'); });
   medMinedOrders().forEach(o => { if (!!o.ped === ctx.ped) add(o.key, o, 'ward'); });
   // every medicine in the drug list too, so a drug nobody has ordered yet ("rosu") still shows —
@@ -2460,7 +2476,8 @@ function medAcUpdate(el) {
             const v = c.t.includes('{V}') ? medVolFor(c, ctx.wt) : null;
             return `${c.mgkg} mg/kg/dose × ${ctx.wt} kg = ${d} mg${capped ? ` (capped at the ${max} mg max)` : ''}` + (v ? ` = ${rxMlText(v.ml)} mL` : '');
           })()) : '',
-      s.n ? `ordered for ${s.n} patient${s.n > 1 ? 's' : ''}` : c.seed ? 'common order' : c.list ? 'from the drug list — add the route / frequency' : '',
+      c.note || '',
+      s.n ? `ordered for ${s.n} patient${s.n > 1 ? 's' : ''}` : c.seed ? (c.note ? '' : 'common order') : c.list ? 'from the drug list — add the route / frequency' : '',
       s.dxHit ? 'matches the diagnosis' : ''
     ].filter(Boolean).join(' · ');
     return `<div class="med-ac-item" data-i="${i}" onpointerdown="event.preventDefault()" onclick="medAcPick(${i})">
