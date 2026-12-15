@@ -5126,6 +5126,8 @@ function parseRxLine(rawLine, depth) {
   // the item already says "ointment" / "cream" — the sig starts at the instruction ("apply to lesions TID")
   // the item already names the nebule and its strength — "2.5 mg/2.5 mL nebule, 1 nebule q6h" → "1 nebule q6h"
   else if (FORM_CLASS[entry.f] === 'neb') sig = sig.replace(/^(?:\d+(?:\.\d+)?\s*(?:mg|mcg)\s*\/\s*\d*(?:\.\d+)?\s*ml\s*)?(?:nebules?|nebs?)\b[,.]?\s*/i, '').trim() || sig;
+  // the item already says "amp" / "vial" — drop it from the sig unless it's a count ("1 amp IV now" stays)
+  else if (FORM_CLASS[entry.f] === 'inj') sig = sig.replace(/(?<!\d\s*)\b(?:amps?|ampules?|ampoules?|ampuls?|vials?|inj\.?|injections?)(?![a-z])[,.]?\s*/gi, '').replace(/\s+/g, ' ').replace(/^[\s,;:.\-–]+/, '').trim() || sig;
   else if (FORM_CLASS[entry.f] === 'topical') sig = sig.replace(/^(?:\d+(?:\.\d+)?\s*%\s*)?(?:eye\s+)?(?:oint(?:ment)?|cream|drops?)\b\.?\s*/i, '');
   const it = rxItem({ label: drugLabel(entry), sig, src: rawLine, calc, s2: entry.s2 });
   if (entry.s2) { it.on = false; it.note = 'S2 drug — needs the yellow prescription; write it by hand'; }
@@ -5503,7 +5505,10 @@ function rxPlainSig(sig, it) {
   R(/\b(?:for|if)\s+(systolic blood pressure|blood pressure|blood sugar|heart rate|temperature|temp|t)\s*(>=|<=|≥|≤|>|<)\s*(\d+(?:\.\d+)?)/gi,
     (m, what, op, n) => `if the ${/^t(emp)?$/i.test(what) ? 'temperature' : what} is ${OPS[op]} ${n}`);
   // "2g" → "2 g", "750mg" → "750 mg"
+  R(/(\d)\s*gm\b/gi, '$1 g');
   R(/(\d)(mg|g|mcg|meq|iu|units?)\b/gi, '$1 $2');
+  R(/(\d+(?:\.\d+)?)\s*(?:amps?|ampules?|ampoules?)\b\.?/gi, (m, n) => `${n} ${plural(n, 'ampule')}`);
+  R(/(\d+(?:\.\d+)?)\s*vials?\b/gi, (m, n) => `${n} ${plural(n, 'vial')}`);
   t = t.replace(/\s+/g, ' ').trim();
   // the verb the patient reads first
   if (!/^(take|give|apply|instill|inhale|nebulize|dissolve|chew|insert|use|to run|run|regulate|inject|slowly|now|\d+ \w+ added)/i.test(t)) {
