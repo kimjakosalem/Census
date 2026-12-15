@@ -1983,7 +1983,9 @@ function medPatientCtx(p) {
   let wt = parseFloat(p.weight);
   if (!(wt > 0) && parseFloat(p.nbWeight) > 0) wt = parseFloat(p.nbWeight) / 1000;
   const nb = p.admitType === 'newborn' && !(age >= 1);   // a newborn not yet a month old
-  return { ped, nb, wt: wt > 0 ? wt : 0, ht: parseFloat(p.height) || 0, sex: p.sex || '', dx: medDxTokens([p.admDx, p.dx].join(' ')) };
+  // IV fluids: under 16 is run in mL/hr, 16 and over in gtts/min (an unknown age goes by the ward)
+  const ivfPed = p.admitType === 'newborn' || p.ageUnit === 'mo' || (!isNaN(age) ? age < 16 : ped);
+  return { ped, nb, ivfPed, wt: wt > 0 ? wt : 0, ht: parseFloat(p.height) || 0, sex: p.sex || '', dx: medDxTokens([p.admDx, p.dx].join(' ')) };
 }
 // one written order line → { t, ped, mgkg } to remember, or null for lines that aren't a medicine
 function medOrderFromLine(line, ctx) {
@@ -2242,7 +2244,9 @@ function medAcHide(el) {
    "PNSS 500" → PNSS 500 mL at MR / MR + 30·60·90% / 2–10 cc/kg/hr / x 8·12 hrs / KVO.
    MR = Holliday–Segar 4-2-1 (4 cc/kg/hr for the first 10 kg, 2 for the next 10, 1 for each kg above 20), capped at
    100 cc/hr (2.4 L/day) for children and 120 cc/hr (~3 L/day) for adults. An adult whose weight is over 120% of the
-   ideal body weight (needs the height) is dosed by the IDEAL weight. Newborns get total fluids in cc/kg/day instead. */
+   ideal body weight (needs the height) is dosed by the IDEAL weight. Newborns get total fluids in cc/kg/day instead.
+   Children under 16 are offered in mL/hr; patients 16 and over in gtts/min (macroset, 15 gtts/mL: cc/hr ÷ 4). */
+const IVF_GTTS_DIV = 4;                         // cc/hr ÷ 4 = gtts/min
 const IVF_MR_PLUS = [30, 60, 90];              // "MR + 30%" = 1.3 × MR
 const IVF_CC_KG_HR = [2, 3, 4, 5, 7, 10];
 const IVF_NB_TFR = [60, 80, 100, 120, 150];     // newborn total fluids, cc/kg/day
@@ -2285,24 +2289,26 @@ function ivfParse(q, allowPartial) {
 function ivfOptions(fluid, vol, ctx) {
   const name = `${fluid.name} ${ivfVolText(vol)}`;
   const opts = [];
+  const ped = ctx.ivfPed;
   const add = (rate, tag, sub) => {
-    rate = Math.round(rate);
-    if (!(rate > 0)) return;
-    const gtts = ctx.ped ? '' : `, ~${Math.round(rate / 3)} gtts/min`;
-    opts.push({ shown: `${name} at ${rate} cc/hr (${tag}${gtts})`, sub });
+    const cc = Math.round(rate);
+    if (!(cc > 0)) return;
+    if (ped) { opts.push({ shown: `${name} at ${cc} mL/hr (${tag})`, sub }); return; }
+    const gtts = Math.max(1, Math.round(rate / IVF_GTTS_DIV));
+    opts.push({ shown: `${name} at ${gtts} gtts/min (${tag})`, sub: `${sub} → ${cc} cc/hr ÷ ${IVF_GTTS_DIV} = ${gtts} gtts/min` });
   };
   let wt = ctx.wt, wtNote = '';
-  if (wt && !ctx.ped) {
+  if (wt && !ped) {
     const ibw = ivfIBW(ctx.ht, ctx.sex);
     if (ibw && wt > 1.2 * ibw) { wtNote = ` (ideal body weight; actual ${wt} kg)`; wt = Math.round(ibw); }
   }
   if (wt && ctx.nb) {
     IVF_NB_TFR.forEach(t => add(t * wt / 24, `${t} cc/kg/day`, `${t} cc/kg/day × ${wt} kg ÷ 24 = ${Math.round(t * wt / 24)} cc/hr · newborn total fluids`));
   } else if (wt) {
-    const cap = ctx.ped ? 100 : 120, raw = ivfMR(wt), mr = Math.min(cap, raw);
-    const mrWhy = `4-2-1 rule for ${wt} kg${wtNote} = ${Math.round(raw)} cc/hr` + (raw > cap ? ` → capped at ${cap} cc/hr (${ctx.ped ? '2.4' : '~3'} L/day max)` : '');
+    const cap = ped ? 100 : 120, raw = ivfMR(wt), mr = Math.min(cap, raw);
+    const mrWhy = `4-2-1 rule for ${wt} kg${wtNote} = ${Math.round(raw)} cc/hr` + (raw > cap ? ` → capped at ${cap} cc/hr (${ped ? '2.4' : '~3'} L/day max)` : '');
     add(mr, 'MR', mrWhy);
-    IVF_MR_PLUS.forEach(p => add(mr * (1 + p / 100), `MR + ${p}%`, `MR ${Math.round(mr)} × ${1 + p / 100} = ${Math.round(mr * (1 + p / 100))} cc/hr`));
+    IVF_MR_PLUS.forEach(p => add(mr * (1 + p / 100), `MR + ${p}%`, `MR ${Math.round(mr)} × ${1 + p / 100}` + (ped ? ` = ${Math.round(mr * (1 + p / 100))} cc/hr` : '')));
     IVF_CC_KG_HR.forEach(c => add(c * wt, `${c} cc/kg/hr`, `${c} cc/kg/hr × ${wt} kg${wtNote}`));
   }
   [8, 12].forEach(h => add(vol / h, `x ${h} hrs`, `${ivfVolText(vol)} over ${h} hours`));
@@ -2321,7 +2327,7 @@ function ivfAcItems(q, ctx, isIvfBox) {
     return out.slice(0, 12);
   }
   const sizes = r.fluid.sizes.length ? r.fluid.sizes : [1000];
-  const vol = r.vol || (ctx.ped ? (sizes.includes(500) ? 500 : Math.min(...sizes)) : (sizes.includes(1000) ? 1000 : Math.max(...sizes)));
+  const vol = r.vol || (ctx.ivfPed ? (sizes.includes(500) ? 500 : Math.min(...sizes)) : (sizes.includes(1000) ? 1000 : Math.max(...sizes)));
   let opts = ivfOptions(r.fluid, vol, ctx);
   const restWords = medWords(r.rest);
   if (restWords.length) opts = opts.filter(o => { const w = medWords(o.shown + ' ' + (o.sub || '')); return restWords.every(x => w.some(y => y.startsWith(x))); });
@@ -2351,7 +2357,7 @@ function ivfBase(cur) {
 }
 // the rate in an order: "KVO", "at 30 cc/hr", "at 20 gtts/min", "x 8 hrs" (+ a "(MR)" / "(3 cc/kg/hr)" tag), or ''
 function ivfRateText(seg) {
-  const t = seg.toLowerCase();
+  const t = ivfRateSrc(seg);
   const tag = (seg.match(/\((?:full\s+)?mr[^)]*\)|\(\s*\d+(?:\.\d+)?\s*(?:cc|ml)\s*\/\s*kg[^)]*\)/i) || [''])[0];
   const out = r => (r + (tag ? ' ' + tag : '')).trim();
   let m;
@@ -4877,12 +4883,18 @@ function rxQty(calc, defDays) {
   const doses = (calc.freq || 1) * (calc.days || (calc.prn ? 1 : defDays));
   return Math.max(1, Math.ceil(per * doses - 1e-9));
 }
+// the part of an IVF order to read the rate from: outside any "( … )" note, when a rate is written there
+function ivfRateSrc(text) {
+  const out = String(text || '').replace(/\([^)]*\)/g, ' ');
+  return (/\d\s*(?:cc|ml|u?gtts?|µgtts?|mcgtts?|micro\s*gtts?|drops?)\s*\/|\bkvo\b/i.test(out) ? out : String(text || '')).toLowerCase();
+}
 // IV fluid: bottles for one day of the ordered rate (a bottle "to run for 8 hours" = 1)
 function rxIvfBottles(t, volMl) {
   let m;
+  t = ivfRateSrc(t);
   volMl = volMl || 1000;
   if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:ugtts?|µgtts?|mcgtts?|microgtts?|micro\s*gtts?)\s*\/?\s*min/))) return Math.max(1, Math.ceil(parseFloat(m[1]) * 24 / volMl));
-  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:gtts?|drops?)\s*\/?\s*min/))) return Math.max(1, Math.ceil(parseFloat(m[1]) * 3 * 24 / volMl));
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:gtts?|drops?)\s*\/?\s*min/))) return Math.max(1, Math.ceil(parseFloat(m[1]) * IVF_GTTS_DIV * 24 / volMl));
   if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:cc|ml)\s*\/\s*(?:h|hr|hour)/))) return Math.max(1, Math.ceil(parseFloat(m[1]) * 24 / volMl));
   if (/\bto run\b|\bfor\s*\d+\s*(?:h|hrs?|hours?)\b/.test(t)) return 1;
   if ((m = t.match(/\b(?:x|q)\s*(\d+)\s*(?:h|hrs?|hours?)(?![a-z])/))) return Math.max(1, Math.ceil(24 / parseFloat(m[1])));
@@ -4891,7 +4903,7 @@ function rxIvfBottles(t, volMl) {
 // IV fluid sig = how to regulate it, never the bottle size: "PNSS 1L x 8h" → "To run at 125 cc/hr (x 8 hrs)",
 // "D5LR 1L at 20 gtts/min" → "To run at 20 gtts/min", "D5 0.3 NaCl 500 mL at 46 cc/hr (MR)" → "To run at 46 cc/hr (MR)"
 function rxIvfSig(text, key, volMl) {
-  const t = text.toLowerCase();
+  const t = ivfRateSrc(text);
   const tag = (text.match(/\((?:full\s+)?mr[^)]*\)|\(\s*\d+(?:\.\d+)?\s*(?:cc|ml)\s*\/\s*kg[^)]*\)|\(x \d+ hrs[^)]*\)/i) || [''])[0];
   const out = (s) => (s + (tag ? ' ' + tag : '')).trim();
   let m;
