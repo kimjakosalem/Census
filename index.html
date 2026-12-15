@@ -2132,9 +2132,41 @@ function medCandidates(ctx) {
   });
   Object.entries(medOrdersDb).forEach(([key, o]) => { if (o && o.t && !!o.ped === ctx.ped) add(key, o, 'db'); });
   medMinedOrders().forEach(o => { if (!!o.ped === ctx.ped) add(o.key, o, 'ward'); });
+  // every medicine in the drug list too, so a drug nobody has ordered yet ("rosu") still shows —
+  // unless the ward already has a written order for that same drug + strength
+  const written = [...all.values()].map(c => medNorm(c.t));
+  medListOrders().forEach(o => {
+    if (written.some(w => w.startsWith(medNorm(o.t)))) return;
+    if (!all.has(o.key)) all.set(o.key, { key: o.key, t: o.t, ped: ctx.ped, mgkg: 0, pts: {}, dx: {}, seed: false, last: 0, list: true, liquid: o.liquid });
+  });
   // a child's liquid order learned before it was weight-based ("250/5, 5ml" for every child) is never offered again
   const fixedLiquid = c => c.ped && !c.t.includes('{V}') && rxConc(c.t) && rxLiquidVol(c.t, rxConc(c.t));
   return [...all.values()].filter(c => !medOrdersDb[c.key]?.hidden && !fixedLiquid(c));
+}
+// the drug list as order starters: "Rosuvastatin 10mg 1 tab ", "Ceftriaxone 1g ", "Amoxicillin 250mg/5ml, " —
+// picked, the caret waits after it for the route / frequency. IV fluids (own rate list) and supplies are left out.
+let medListCache = null, medListIdx = null;
+function medListOrders() {
+  const idx = drugIndex();
+  if (medListIdx === idx && medListCache) return medListCache;
+  const seen = new Set(), out = [];
+  allDrugs().forEach(d => {
+    const cls = FORM_CLASS[d.f];
+    if (!cls || cls === 'fluid') return;
+    const str = String(d.s || '').replace(/(\d)\s+(mg|g|mcg|iu|units?|ml|meq|%)\b/gi, '$1$2').replace(/\s*\/\s*/g, '/').replace(/(\d|\/)mL\b/g, '$1ml').trim();
+    let t;
+    if (RX_ORAL_UNIT[d.f]) t = `${d.g} ${str} 1 ${RX_ORAL_UNIT[d.f]}`;
+    else if (cls === 'inj') t = `${d.g} ${str.split('/')[0]}`;
+    else if (cls === 'liquid') t = `${d.g}${d.f === 'Drops' ? ' drops' : ''} ${str},`;
+    else if (cls === 'neb') t = `${d.g} ${str} 1 nebule`;
+    else t = `${d.g} ${str} ${RX_FORM_PRINT[d.f] || ''}`;
+    t = t.replace(/\s+/g, ' ').trim();
+    if (seen.has(t.toLowerCase())) return;
+    seen.add(t.toLowerCase());
+    out.push({ t, key: 'l_' + medHash(medNorm(t)), liquid: cls === 'liquid' });
+  });
+  medListCache = out; medListIdx = idx;
+  return out;
 }
 // the box being typed in → that patient's age / weight / diagnosis
 function medAcCtx(el) {
@@ -2291,7 +2323,7 @@ function medAcUpdate(el) {
     if (!ok(qWords) && !ok(qExp)) return;
     const n = Object.keys(c.pts).length;
     const dxHit = ctx.dx.filter(w => c.dx[w]).length;
-    scored.push({ c, shown, n, dxHit, score: n + (dxHit ? 3 + dxHit : 0) + (c.seed ? 0.5 - (c.seedRank || 0) * 0.01 : 0) + (c.last ? Math.min(1, c.last / Date.now()) * 0.01 : 0) });
+    scored.push({ c, shown, n, dxHit, score: (c.list ? 0.1 + (ctx.ped && c.liquid ? 0.05 : 0) : 0) + n + (dxHit ? 3 + dxHit : 0) + (c.seed ? 0.5 - (c.seedRank || 0) * 0.01 : 0) + (c.last ? Math.min(1, c.last / Date.now()) * 0.01 : 0) });
   });
   scored.sort((a, b) => b.score - a.score || a.shown.localeCompare(b.shown));
   medAc.el = el; medAc.items = scored.slice(0, 7); medAc.idx = -1;
@@ -2306,7 +2338,7 @@ function medAcUpdate(el) {
             const v = c.t.includes('{V}') ? medVolFor(c, ctx.wt) : null;
             return `${c.mgkg} mg/kg/dose × ${ctx.wt} kg = ${d} mg${capped ? ` (capped at the ${max} mg max)` : ''}` + (v ? ` = ${rxMlText(v.ml)} mL` : '');
           })()) : '',
-      s.n ? `ordered for ${s.n} patient${s.n > 1 ? 's' : ''}` : c.seed ? 'common order' : '',
+      s.n ? `ordered for ${s.n} patient${s.n > 1 ? 's' : ''}` : c.seed ? 'common order' : c.list ? 'from the drug list — add the route / frequency' : '',
       s.dxHit ? 'matches the diagnosis' : ''
     ].filter(Boolean).join(' · ');
     return `<div class="med-ac-item" data-i="${i}" onpointerdown="event.preventDefault()" onclick="medAcPick(${i})">
@@ -2346,6 +2378,13 @@ function medAcPick(i) {
     const end = s.partial ? ' ' : (isLast && el.tagName === 'TEXTAREA' ? '\n' : '');
     medReplaceRange(el, ln.start + ln.prefix.length, ln.end, s.shown + end);
     if (s.partial) medAcUpdate(el);
+    return;
+  }
+  if (s.c.list) {
+    // a drug-list starter: stay on the line, after a space, for the route / frequency
+    medReplaceRange(el, ln.start + ln.prefix.length, ln.end, s.shown + ' ');
+    medAcHide(el);
+    medAutoTrack(el.id === 'r-orders' ? 'r' : 'f', s.shown);
     return;
   }
   medReplaceRange(el, ln.start + ln.prefix.length, ln.end, s.shown + (isLast ? '\n' : ''));
