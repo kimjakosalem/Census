@@ -3712,7 +3712,7 @@ function roundsPrevFindings(p) {
    - every order in the medicine log (admitting orders, then each round, then this round's box) is replayed in order:
      a later order for the same drug replaces the earlier one, and Hold / D/C / Stop / Shift … to … take it off
    - a course the med tracker shows as stopped, or already at its planned last day, is left out
-   - oral, syrup, inhaler and topical orders carry over as written; stat / once doses and IV fluids don't
+   - oral, syrup, inhaler and topical orders carry over as written; PRN and stat / once doses and IV fluids don't
    - an IV / IM medicine is switched by mouth: an adult's to its tablet (MGH_PO_STEP), a child's to the usual syrup
      dosed by weight (MGH_PED_PO); a newborn's IV antibiotics stay IV for 7 days in
      all, sent home with a heplock; others are left out and named in a toast, to be added by hand
@@ -3872,6 +3872,8 @@ function mghHomeMeds(p, roundText) {
     if (maint) { if (!lines.includes(line)) lines.push(line); return; }   // taken at home before, kept as written
     // a newborn's birth prophylaxis (Vitamin K, Erythromycin eye ointment, Hepatitis B vaccine, BCG) is given here, not at home
     if (ctx.nb && NB_PROPH_ITEMS.some(([, re]) => re.test(line))) return;
+    // as-needed hospital orders (Paracetamol PRN for fever) don't go home
+    if (/\bprn\b|\bas needed\b/i.test(line)) return;
     const course = mghCourseOf(p, gen);
     if (course?.stop) return;
     let planned = course ? parseInt(course.days) || 0 : 0;
