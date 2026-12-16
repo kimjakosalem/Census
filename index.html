@@ -2012,7 +2012,7 @@ function medOrderFromLine(line, ctx) {
     .replace(/^(?:therapeutics|meds?|medications?)\s*:\s*/i, '').replace(/[\s.;,]+$/, '').replace(/\s+/g, ' ').trim();
   if (t.length < 5 || t.length > 160) return null;
   if (/^(hold|discontinue|d\/c|dc|stop|omit|no more|continue|cont\.?|shift|switch|change|refer|monitor|for |may go|mgh|secure|admit|diet|ivf|npo)\b/i.test(t)) return null;
-  t = rxOneUnit(expandMeds(t));
+  t = medStdOrder(rxOneUnit(expandMeds(t)));
   const hit = findDrugIn(t);
   const dose = rxAmount(hit ? t.slice(hit.i + hit.key.length) : t);
   if (!hit && !(dose && /^[A-Za-z]/.test(t))) return null;
@@ -2045,6 +2045,7 @@ function medLearn(pid, p, text) {
     const ctx = medPatientCtx(p);
     const seen = new Set();
     medLinesOf(text).forEach(line => {
+      medAutoAddDrug(line);
       const o = medOrderFromLine(line, ctx); if (!o) return;
       const key = medKey(o); if (seen.has(key)) return; seen.add(key);
       const cur = medOrdersDb[key] || {};
@@ -2064,6 +2065,31 @@ function medLearn(pid, p, text) {
     });
     medAcMinedSig = '';
   } catch (e) { console.warn('medLearn', e); }
+}
+// a tablet / capsule / sachet written in an order that isn't in the drug list yet ("Sitagliptin + Metformin 50mg / 500mg
+// tab, 1 tab PO OD") is added to it for everyone, written the drug list's way: Sitagliptin + Metformin · Tablet · 50/500 mg
+const MED_FORM_OF = { tab: 'Tablet', cap: 'Capsule', sachet: 'Sachet' };
+function medDrugStrKey(s) { return String(s || '').toLowerCase().replace(/\s+/g, '').replace(/gm\b/g, 'g'); }
+function medAutoAddDrug(line) {
+  try {
+    const t = medStdOrder(rxOneUnit(expandMeds(String(line || '').replace(/^\s*—.*?:\s+/, '').replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '')
+      .replace(/^(?:therapeutics|meds?|medications?)\s*:\s*/i, '').replace(/^(?:start|give|add|resume|continue|cont\.?|then)\s+/i, ''))));
+    if (/^(hold|discontinue|d\/c|dc|stop|omit|no more|shift|switch|change)\b/i.test(t)) return;
+    const m = medStdOralParts(t); if (!m) return;
+    let g = m[1].trim();
+    const f = MED_FORM_OF[m[4] || m[7].replace(/s$/, '')], s = `${m[2]} ${m[3] === 'gm' ? 'g' : m[3]}`;
+    if (!f || g.length < 4 || g.length > 60 || !/^[A-Za-z]/.test(g)) return;
+    // a brand / shorthand of a drug already listed goes under its generic ("Zyloric" → Allopurinol)
+    const hit = findDrugIn(g);
+    if (hit && hit.i === 0 && hit.key.length >= g.length - 1) g = hit.gen;
+    if (allDrugs().some(d => d.g.toLowerCase() === g.toLowerCase() && medDrugStrKey(d.s) === medDrugStrKey(s) && FORM_CLASS[d.f] === 'oral')) return;
+    const d = { g, b: '', f, s, c: '', s2: false };
+    const key = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    customDrugs[key] = d; drugIndexCache = null;
+    try { rxFillDrugList(); } catch (e) {}
+    db.ref('drugDb/' + key).set(d).catch(() => {});
+    showToast(`💊 Added ${g} ${s} ${f.toLowerCase()} to the drug list`, 2200);
+  } catch (e) { console.warn('medAutoAddDrug', e); }
 }
 function medHideOrder(key, t, ped) {
   medOrdersDb[key] = { ...(medOrdersDb[key] || {}), t, ped: !!ped, hidden: true };
@@ -2146,6 +2172,67 @@ function medFormatOrder(text) {
   medFmtCache.set(text, r);
   return r;
 }
+// one standard way to write an order, so the same order written differently by the ward reads (and is counted) once:
+// "FEBUXOSTAT 40MG tab, 1 tab / , PO OD" / "Febuxostat 40mg 1 tab OD PO" → "Febuxostat 40 mg tab, 1 tab PO OD".
+// Drops stray "/" "," marks, fixes ALL-CAPS names, writes route / frequency shorthand one way (PO, OD, BID, q8h, PRN)
+// and, for tablets / capsules / sachets, puts it in the Rx's order: drug strength form, count route frequency, the rest.
+const MED_STD_ROUTE = { po: 'PO', 'p.o.': 'PO', 'p.o': 'PO', orally: 'PO', sl: 'SL', iv: 'IV', im: 'IM', sc: 'SC', sq: 'SC' };
+const MED_STD_FREQ = { od: 'OD', 'o.d.': 'OD', 'o.d': 'OD', qd: 'OD', bid: 'BID', 'b.i.d.': 'BID', 'b.i.d': 'BID', tid: 'TID',
+  't.i.d.': 'TID', 't.i.d': 'TID', qid: 'QID', 'q.i.d.': 'QID', 'q.i.d': 'QID', hs: 'HS', 'h.s.': 'HS', qhs: 'HS', prn: 'PRN',
+  'p.r.n.': 'PRN', stat: 'STAT', ac: 'AC', pc: 'PC', 'od-hs': 'OD HS', odhs: 'OD HS' };
+const MED_STD_UP = new Set(['anst', 'ngt', 'ivtt', 'ivp', 'ors', 'nac', 'mdi', 'ppi', 'ffp', 'prbc']);
+const MED_STD_FORM = { tab: 'tab', tabs: 'tabs', tablet: 'tab', tablets: 'tabs', cap: 'cap', caps: 'caps', capsule: 'cap',
+  capsules: 'caps', sachet: 'sachet', sachets: 'sachets' };
+function medStdWord(w) {
+  const m = w.match(/^([(\[]*)(.*?)([)\],;:]*)$/), core = m[2], low = core.toLowerCase();
+  let out = core;
+  if (MED_STD_ROUTE[low]) out = MED_STD_ROUTE[low];
+  else if (MED_STD_FREQ[low]) out = MED_STD_FREQ[low];
+  else if (/^q\.?\d+(?:-\d+)?\s*\.?(?:h|hr|hrs|°)\.?$/.test(low)) out = 'q' + low.match(/\d+(?:-\d+)?/)[0] + 'h';
+  else if (MED_STD_UP.has(low)) out = core.toUpperCase();
+  else if (MED_STD_FORM[low]) out = MED_STD_FORM[low];
+  else if (/^\d+(?:\.\d+)?(?:mg|mcg|g|gm|ml|cc|iu|meq)(?:\/\d*(?:\.\d+)?(?:mg|mcg|g|ml|cc)?)?$/.test(low)) out = low.replace(/ml\b/g, 'mL');
+  else if (/^(mg|mcg|g|gm|iu|meq)$/.test(low)) out = low;
+  else if (low === 'ml') out = 'mL';
+  // an ALL-CAPS word that isn't shorthand ("FEBUXOSTAT") → "Febuxostat"
+  else if (core.length >= 4 && /^[A-Z][A-Z\-]+$/.test(core)) out = core[0] + core.slice(1).toLowerCase().replace(/-([a-z])/g, (x, c) => '-' + c.toUpperCase());
+  return m[1] + out + m[3];
+}
+// "Name 40 mg [tab][,] 1 tab …" → [, name, strength number(s), unit, form?, , count, count unit, the rest]
+function medStdOralParts(t) {
+  const m = t.match(/^(.+?)\s+(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)?)\s*(mg|mcg|g|gm|iu)\s*(tab|cap|sachet)?\s*,?\s+(\d+(?:\.\d+)?|\d\/\d|½)\s*(tabs?|caps?|sachets?)(?:\s+(.*))?$/);
+  if (!m || /\d/.test(m[1])) return null;
+  // a lower-case name gets its capitals: "sitagliptin + metformin" → "Sitagliptin + Metformin"
+  const name = m[1].replace(/(^|[\s+\/-])([a-z])(?=[a-z]{2})/g, (x, a, c) => a + c.toUpperCase());
+  return [m[0], name, m[2], m[3], m[4], '', m[5], m[6], m[7]];
+}
+function medStdOrder(text) {
+  let t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return t;
+  // a combination's strengths written as one: "50mg / 500mg" → "50/500 mg" (the drug list's "800/160 mg")
+  t = t.replace(/(\d+(?:\.\d+)?)\s*(mg|mcg|g)\s*\/\s*(\d+(?:\.\d+)?)\s*(mg|mcg|g)(?![a-z\/])/gi,
+    (x, a, u1, b, u2) => u1.toLowerCase() === u2.toLowerCase() ? `${a}/${b} ${u1.toLowerCase()}` : x);
+  // stray marks: "1 tab / , PO OD", "PO /", "PO/ OD", ", ,"
+  t = t.split(' ').map(w => w.replace(/^(.*[A-Za-z0-9)])\/$/, '$1')).filter(w => !/^[\/,;|]+$/.test(w)).join(' ')
+    .replace(/,(\s*,)+/g, ',').replace(/\s+,/g, ',').replace(/^[\s,;\/]+|[\s,;\/]+$/g, '');
+  t = t.split(' ').map(medStdWord).join(' ');
+  // tablets / capsules / sachets: "Name 40 mg [tab][,] 1 tab <route / frequency in any order> <the rest>"
+  const m = medStdOralParts(t);
+  if (m) {
+    const unit = m[7], form = m[5] || unit.replace(/s$/, '');
+    const words = (m[8] || '').split(' ').filter(Boolean), route = [], freq = [];
+    while (words.length) {
+      const w = words[0];
+      if (w === 'PO' || w === 'SL') { if (!route.length) route.push(w); words.shift(); }
+      else if (/^(OD|BID|TID|QID|HS|PRN|STAT|AC|PC|OD HS|q\d+(?:-\d+)?h)$/.test(w)) { if (!freq.includes(w)) freq.push(w); words.shift(); }
+      else break;
+    }
+    t = [`${m[1]} ${m[2]} ${m[3]} ${form},`, m[6], unit, route[0] || 'PO', ...freq, ...words].join(' ');
+  }
+  return t.replace(/\s+/g, ' ').trim();
+}
+// what makes two orders the same order: the standard text, ignoring case and the space between a number and its unit
+function medStdKey(text) { return medNorm(medStdOrder(text)).replace(/(\d)\s+(mg|mcg|g|gm|ml|iu|meq)\b/g, '$1$2').replace(/[.,;]+$/, ''); }
 function medShownRaw(o, ctx) {
   if (o.t.includes('{V}')) {
     const v = medVolFor(o, ctx.wt);
@@ -2160,7 +2247,9 @@ function medShownText(o, ctx) {
   if (o.list) return o.t;   // drug-list starters are already in this shape
   const raw = medShownRaw(o, ctx);
   // no weight yet: "… mg/kg/dose" isn't an amount, so leave it as written
-  return /mg\/kg\/dose/.test(raw) ? raw : medFormatOrder(raw).t;
+  if (/mg\/kg\/dose/.test(raw)) return raw;
+  const std = medStdOrder(raw);
+  return medStdOrder(medFormatOrder(std).t);
 }
 function medCandidates(ctx) {
   const all = new Map();
@@ -2473,13 +2562,17 @@ function medAcUpdate(el) {
   if (iv || el.id === 'f-ivf') { ivfAcRender(el, iv || []); return; }
   const qWords = medWords(q), qExp = medWords(expandMeds(q));
   const whole = medNorm(ln.whole);
-  const scored = [];
+  const scored = [], found = [];
   medCandidates(ctx).forEach(c => {
     const shown = medShownText(c, ctx);
     if (medNorm(shown) === whole) return;
     const words = medWords(shown + ' ' + medAliasesFor(shown));
     const ok = ws => ws.length && ws.every(w => words.some(x => x.startsWith(w)));
     if (!ok(qWords) && !ok(qExp)) return;
+    found.push({ c, shown });
+  });
+  // the same order written differently ("FEBUXOSTAT 40MG tab, 1 tab PO /", "Febuxostat 40mg tab, 1 tab / , PO OD") is one line
+  medMergeSame(found).forEach(({ c, shown }) => {
     const n = Object.keys(c.pts).length;
     const dxHit = ctx.dx.filter(w => c.dx[w]).length;
     scored.push({ c, shown, n, dxHit, score: c.tier ? 100 - (c.seedRank || 0) * 0.01 : (c.list ? 0.1 + (ctx.ped && c.liquid ? 0.05 : 0) : 0) + n + (dxHit ? 3 + dxHit : 0) + (c.seed ? 0.5 - (c.seedRank || 0) * 0.01 : 0) + (c.last ? Math.min(1, c.last / Date.now()) * 0.01 : 0) });
@@ -2514,6 +2607,32 @@ function medAcUpdate(el) {
   }).join('') + '<div class="med-ac-hint">Tab = use the top one · ↑↓ then Enter · Esc = close · × = remove a wrong line</div>';
   box.style.display = '';
 }
+const MED_FREQ_RE = /\b(OD|BID|TID|QID|HS|PRN|STAT|q\d+(?:-\d+)?h|once|twice|daily|x\s*\d+)\b/i;
+function medMergeSame(list) {
+  const rank = c => c.tier ? 3 : c.seed ? 2 : c.list ? 0 : 1;
+  const by = new Map();
+  list.forEach(({ c, shown }) => {
+    const k = medStdKey(shown), g = by.get(k);
+    if (!g) { by.set(k, { c: { ...c, pts: { ...c.pts }, dx: { ...c.dx }, keys: [c.key] }, shown }); return; }
+    if (rank(c) > rank(g.c)) { g.c = { ...c, pts: g.c.pts, dx: g.c.dx, keys: g.c.keys, last: g.c.last }; g.shown = shown; }
+    Object.assign(g.c.pts, c.pts); Object.assign(g.c.dx, c.dx);
+    g.c.keys.push(c.key); g.c.last = Math.max(g.c.last || 0, c.last || 0);
+    if (!c.list) g.c.list = false;
+  });
+  // a written order missing its frequency ("Febuxostat 40 mg tab, 1 tab PO") counts toward the same order WITH one
+  // ("… PO OD"), the one given to the most patients
+  const n = g => Object.keys(g.c.pts).length;
+  [...by.entries()].forEach(([k, g]) => {
+    if (g.c.seed || g.c.tier || g.c.list || !n(g) || MED_FREQ_RE.test(g.shown)) return;
+    let best = null;
+    by.forEach((h, hk) => { if (h !== g && hk.startsWith(k + ' ') && !h.c.list && MED_FREQ_RE.test(h.shown) && (!best || n(h) > n(best))) best = h; });
+    if (!best) return;
+    Object.assign(best.c.pts, g.c.pts); Object.assign(best.c.dx, g.c.dx);
+    best.c.keys.push(...g.c.keys); best.c.last = Math.max(best.c.last || 0, g.c.last || 0);
+    by.delete(k);
+  });
+  return [...by.values()];
+}
 function medAcMark() {
   const box = medAc.el && document.getElementById('medac-' + medAc.el.id); if (!box) return;
   box.querySelectorAll('.med-ac-item').forEach(x => x.classList.toggle('on', +x.dataset.i === medAc.idx));
@@ -2521,7 +2640,8 @@ function medAcMark() {
 }
 function medAcRemove(i) {
   const s = medAc.items[i]; if (!s) return;
-  medHideOrder(s.c.key, s.c.t, s.c.ped);
+  // a merged line hides every way it was written
+  (s.c.keys || [s.c.key]).forEach(k => medHideOrder(k, medOrdersDb[k]?.t || s.c.t, s.c.ped));
   showToast('🗑️ Removed from the suggestions', 1500);
   if (medAc.el) { medAc.el.focus(); medAcUpdate(medAc.el); }
 }
@@ -5004,7 +5124,8 @@ function rxOralSig(sig, form, perDose) {
   const cut = all.search(/\b(?:max(?:imum)?|not to exceed|nte|up to)\b/i);
   const tail = cut > 0 ? all.slice(cut).trim() : '';
   let rest = (cut > 0 ? all.slice(0, cut) : all)
-    .replace(/(\d+(?:\.\d+)?)\s*(mg|gm|g|mcg|ug|µg|iu|units?|meq)(?![a-z])\s*(\/\s*(tabs?|caps?|tablets?|capsules?))?/gi, ' ')
+    // a combination's strengths go too: "800/160 mg", "50mg/500mg"
+    .replace(/(\d+(?:\.\d+)?\s*(?:mg|gm|g|mcg)?\s*\/\s*)?(\d+(?:\.\d+)?)\s*(mg|gm|g|mcg|ug|µg|iu|units?|meq)(?![a-z])\s*(\/\s*(tabs?|caps?|tablets?|capsules?))?/gi, ' ')
     .replace(/(\b\d+\s*\/\s*\d+|\b\d+(?:\.\d+)?|½|\bhalf|\bone|\btwo|\bthree|\bfour)?\s*(?<![a-z])(tabs?|tablets?|caps?|capsules?|sachets?)\b\.?/gi, ' ')
     .replace(/\s+/g, ' ').replace(/^[\s,;:.\-–]+/, '').trim();
   if (tail) rest = (rest + ' ' + tail).replace(/\(\s+/g, '(').trim();
