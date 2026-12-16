@@ -3713,9 +3713,11 @@ function roundsPrevFindings(p) {
      a later order for the same drug replaces the earlier one, and Hold / D/C / Stop / Shift … to … take it off
    - a course the med tracker shows as stopped, or already at its planned last day, is left out
    - oral, syrup, inhaler and topical orders carry over as written; stat / once doses and IV fluids don't
-   - an IV / IM medicine an adult can take by mouth is switched to its tablet (MGH_PO_STEP); others are left out
-     and named in a toast, so they can be added by hand
-   - a tracked antibiotic with a planned course gets "x N days" for the days still left
+   - an IV / IM medicine is switched by mouth: an adult's to its tablet (MGH_PO_STEP), a child's to the usual syrup
+     dosed by weight (MGH_PED_PO); a newborn's IV antibiotics stay IV for 7 days in
+     all, sent home with a heplock; others are left out and named in a toast, to be added by hand
+   - a tracked antibiotic with a planned course gets "x N days" for the days still left; a switched one with no
+     planned course finishes the usual course (MGH_USUAL_DAYS) counted from its first IV dose
    Unticking takes the block out again, as long as it hasn't been edited. */
 const MGH_HEAD = 'May go home', MGH_MEDS_HEAD = 'Home medications:', MGH_FOLLOW_UP = 'Follow up at OPD after 1 week';
 // IV / IM → by mouth (adults). A function gets the IV dose in mg.
@@ -3735,6 +3737,37 @@ const MGH_PO_STEP = {
   'Ampicillin-Sulbactam': 'Co-amoxiclav 625 mg tab, 1 tab PO BID',
   'Co-amoxiclav': 'Co-amoxiclav 625 mg tab, 1 tab PO BID',
 };
+// a child's IV medicine → the usual syrup / drops by mouth, dosed per kg: { t: order with {V} for the mL, mgkg: mg/kg/dose,
+// perMl: mg of the dosed drug in 1 mL, max: most mg a dose may come to }. Co-amoxiclav is dosed by its amoxicillin
+// (457 mg/5 mL = 400 mg amoxicillin). Newborns aren't switched.
+const MGH_PED_PO = (() => {
+  const amox = { t: 'Amoxicillin 250mg/5ml, {V} TID', mgkg: 15, perMl: 50, max: 500 };
+  const coamox = { t: 'Co-amoxiclav 457mg/5ml, {V} BID', mgkg: 22.5, perMl: 80, max: 875 };
+  const cefur = { t: 'Cefuroxime 250mg/5ml, {V} BID', mgkg: 15, perMl: 50, max: 500 };
+  const clox = { t: 'Cloxacillin 250mg/5ml, {V} QID', mgkg: 25, perMl: 50, max: 500 };
+  return {
+    'Ampicillin': amox, 'Penicillin G': amox, 'Amoxicillin': amox,
+    'Ampicillin-Sulbactam': coamox, 'Co-amoxiclav': coamox,
+    'Ceftriaxone': cefur, 'Cefuroxime': cefur, 'Cefotaxime': cefur,
+    'Oxacillin': clox, 'Cloxacillin': clox,
+    'Cefazolin': { t: 'Cefalexin 250mg/5ml, {V} QID', mgkg: 12.5, perMl: 50, max: 500 },
+    'Azithromycin': { t: 'Azithromycin 200mg/5ml, {V} OD', mgkg: 10, perMl: 40, max: 500 },
+    'Metronidazole': { t: 'Metronidazole 125mg/5ml, {V} TID', mgkg: 7.5, perMl: 25, max: 500 },
+    'Clindamycin': { t: 'Clindamycin 75mg/5ml, {V} TID', mgkg: 10, perMl: 15, max: 450 },
+    'Paracetamol': { t: 'Paracetamol 250mg/5ml, {V} q4h PRN for fever', mgkg: 12, perMl: 50, max: 500 },
+  };
+})();
+// usual whole course in days, counted from the first IV dose, for a medicine switched to by mouth
+const MGH_USUAL_DAYS = { 'Ampicillin': 7, 'Penicillin G': 7, 'Amoxicillin': 7, 'Ampicillin-Sulbactam': 7, 'Co-amoxiclav': 7,
+  'Ceftriaxone': 7, 'Cefuroxime': 7, 'Cefotaxime': 7, 'Oxacillin': 7, 'Cloxacillin': 7, 'Cefazolin': 7, 'Azithromycin': 5,
+  'Metronidazole': 7, 'Clindamycin': 7, 'Ciprofloxacin': 7, 'Levofloxacin': 7 };
+function mghPedOrder(step, wt) {
+  if (!wt) return step.t.replace('{V}', `${step.mgkg} mg/kg/dose (weigh the child)`);
+  const mg = Math.min(step.mgkg * wt, step.max);
+  let ml = Math.round(mg / step.perMl * 10) / 10;
+  if (ml >= 2) ml = Math.round(ml * 2) / 2;   // half-mL steps from 2 mL, easier to measure at home
+  return step.t.replace('{V}', rxMlText(ml) + 'mL');
+}
 function mghCleanLine(raw) {
   return String(raw || '').replace(/^\s*—.*?:\s+/, '').replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '')
     .replace(/^(?:therapeutics|meds?|medications?|home\s+med(?:ication)?s?)\s*:\s*/i, '').replace(/[\s.;]+$/, '').trim();
@@ -3759,7 +3792,11 @@ function mghActiveMeds(p, roundText) {
   // and a Hold / D/C takes it off
   mghMaintenanceMeds(p).forEach(m => active.set(m.key, m));
   const logText = String(p.meds || '').trim() ? p.meds : p.admMeds;
-  medLinesOf([logText, roundText].filter(Boolean).join('\n')).forEach(raw => {
+  // the day each line was written: its stamp, else the admission day; this round's box is today
+  let on = p.date || localISO();
+  const logN = medLinesOf(logText).length;
+  medLinesOf([logText, roundText].filter(Boolean).join('\n')).forEach((raw, n) => {
+    on = n >= logN ? localISO() : stampLineDate(raw) || on;
     let line = mghCleanLine(raw); if (!line) return;
     const low = line.toLowerCase();
     if (/^(may go home|mgh|home med)/.test(low)) return;
@@ -3770,8 +3807,10 @@ function mghActiveMeds(p, roundText) {
     line = line.replace(/^(?:start|give|add|resume|continue|cont\.?|then|may give|please give)\s+/i, '').trim();
     const d = mghDrugOf(line); if (!d || mghIsFluid(d.gen)) return;
     if (rxFreq(expandMeds(line).toLowerCase()) === 'once') return;   // stat / single doses don't go home
-    active.delete(d.key);   // a re-written order moves to where it was last written
-    active.set(d.key, { gen: d.gen, line });
+    // a re-written order moves to where it was last written; the course still counts from its first day
+    const since = active.get(d.key)?.since || on;
+    active.delete(d.key);
+    active.set(d.key, { gen: d.gen, line, since });
   });
   return [...active.values()];
 }
@@ -3808,12 +3847,13 @@ function mghCourseOf(p, gen) {
 // → { lines: [...home medicine orders], left: [names of medicines not carried over] }
 function mghHomeMeds(p, roundText) {
   const ctx = medPatientCtx(p), lines = [], left = [];
-  mghActiveMeds(p, roundText).forEach(({ gen, line, maint }) => {
+  let heplock = false;
+  mghActiveMeds(p, roundText).forEach(({ gen, line, maint, since }) => {
     if (maint) { if (!lines.includes(line)) lines.push(line); return; }   // taken at home before, kept as written
     const course = mghCourseOf(p, gen);
     if (course?.stop) return;
-    const planned = course ? parseInt(course.days) || 0 : 0;
-    const left_days = planned ? planned - abxDay(course) : 0;
+    let planned = course ? parseInt(course.days) || 0 : 0;
+    let left_days = planned ? planned - abxDay(course) : 0;
     if (planned && left_days <= 0) return;   // the course is done
     const t = expandMeds(line).toLowerCase();
     let cls = rxRouteClass(t);
@@ -3823,22 +3863,42 @@ function mghHomeMeds(p, roundText) {
     }
     let out = '';
     if (['oral', 'liquid', 'inhal', 'topical'].includes(cls)) out = medStdOrder(rxOneUnit(expandMeds(line)));
-    else if (cls === 'inj' && !ctx.ped && MGH_PO_STEP[gen]) {
-      const step = MGH_PO_STEP[gen], dose = rxAmount(line);
-      out = typeof step === 'function' ? step(dose && dose.u === 'mg' ? dose.v : 0) : step;
-      // the IV dose's "PRN for …" reason follows it to the tablet
+    else if (cls === 'inj' && ctx.nb && ABX_ALIAS[gen.toLowerCase()]) {
+      // a newborn's IV antibiotics (Ampicillin + Gentamicin) are finished at home through a heplock: 7 days in all
+      out = rxOneUnit(expandMeds(line)).replace(/\s*\(ANST\)/i, '');
+      if (!planned) {
+        planned = 7;
+        left_days = planned - (course ? abxDay(course) : days(since));
+        if (left_days <= 0) { left.push(gen + ' (7 days done)'); return; }
+      }
+      heplock = true;
+    }
+    else if (cls === 'inj' && (ctx.ped ? !ctx.nb && MGH_PED_PO[gen] : MGH_PO_STEP[gen])) {
+      if (ctx.ped) out = medStdOrder(mghPedOrder(MGH_PED_PO[gen], ctx.wt));
+      else {
+        const step = MGH_PO_STEP[gen], dose = rxAmount(line);
+        out = typeof step === 'function' ? step(dose && dose.u === 'mg' ? dose.v : 0) : step;
+      }
+      // the IV dose's "PRN for …" reason follows it by mouth
       const prn = line.match(/\bprn\b.*$/i);
       if (prn && !/\bPRN\b/.test(out)) out += ' ' + prn[0];
+      // no planned course in the tracker: finish the usual course, counted from the first IV dose
+      if (!planned && MGH_USUAL_DAYS[gen]) {
+        planned = MGH_USUAL_DAYS[gen];
+        left_days = planned - (course ? abxDay(course) : days(since));
+        if (left_days <= 0) { left.push(gen + ' (usual course done)'); return; }
+      }
     }
     if (!out) { left.push(gen); return; }
     if (planned && rxDays(out.toLowerCase()) == null) out += ` x ${left_days} day${left_days > 1 ? 's' : ''}`;
     if (!lines.some(l => medStdKey(l) === medStdKey(out))) lines.push(out);
   });
-  return { lines, left };
+  return { lines, left, heplock };
 }
 function mghOrderBlock(p, roundText) {
-  const { lines, left } = mghHomeMeds(p, roundText);
-  return { text: [MGH_HEAD, ...(lines.length ? [MGH_MEDS_HEAD, ...lines] : []), MGH_FOLLOW_UP].join('\n'), count: lines.length, left };
+  const { lines, left, heplock } = mghHomeMeds(p, roundText);
+  return { text: [MGH_HEAD + (heplock ? ' with heplock to complete IV antibiotics' : ''), ...(lines.length ? [MGH_MEDS_HEAD, ...lines] : []),
+    MGH_FOLLOW_UP].join('\n'), count: lines.length, left };
 }
 let roundsMghBlock = '';
 function roundsMghChanged() {
@@ -4821,6 +4881,13 @@ const DRUG_DB_BASE = [
   ['Tramadol', 'Doltram', 'Capsule', '50 mg', 'Analgesic'],
   ['Amoxicillin', 'Amoxil', 'Capsule', '500 mg', 'Antibiotic'],
   ['Amoxicillin', 'Amoxil', 'Syrup', '250 mg/5 mL', 'Antibiotic'],
+  ['Co-amoxiclav', 'Augmentin', 'Suspension', '457 mg/5 mL', 'Antibiotic'],
+  ['Cefuroxime', 'Zinnat', 'Suspension', '250 mg/5 mL', 'Antibiotic'],
+  ['Cefalexin', 'Keflex', 'Suspension', '250 mg/5 mL', 'Antibiotic'],
+  ['Cloxacillin', 'Prostaphlin', 'Suspension', '250 mg/5 mL', 'Antibiotic'],
+  ['Azithromycin', 'Zithromax', 'Suspension', '200 mg/5 mL', 'Antibiotic'],
+  ['Metronidazole', 'Flagyl', 'Suspension', '125 mg/5 mL', 'Antibiotic'],
+  ['Clindamycin', 'Dalacin C', 'Suspension', '75 mg/5 mL', 'Antibiotic'],
   ['Co-amoxiclav', 'Augmentin', 'Tablet', '625 mg', 'Antibiotic'],
   ['Co-amoxiclav', 'Augmentin', 'Tablet', '1 g', 'Antibiotic'],
   ['Cefuroxime', 'Zinnat', 'Tablet', '500 mg', 'Antibiotic'],
