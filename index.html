@@ -1668,7 +1668,7 @@ if ('serviceWorker' in navigator) {
         </div>
         <div class="form-group full">
           <label class="switch switch-green">
-            <input type="checkbox" id="r-mgh">
+            <input type="checkbox" id="r-mgh" onchange="roundsMghChanged()">
             <span class="track"></span>
             <span class="switch-label">🏠 MGH — may go home</span>
           </label>
@@ -3667,6 +3667,7 @@ function openRoundsModal(id) {
   document.getElementById('r-room').value = p.room || '';
   document.getElementById('r-priority').checked = !!p.priority;
   document.getElementById('r-mgh').checked = !!p.mgh;
+  roundsMghBlock = '';
   const pend = p.round?.pending || {};
   // older pending notes kept symptoms and signs in one box — they open in Symptoms
   const split = pend.sx !== undefined || pend.signs !== undefined;
@@ -3703,6 +3704,142 @@ function roundsPrevFindings(p) {
   const signs = one(p.lastSigns) || one(p.pe);
   const cut = v => v.length > 160 ? v.slice(0, 157) + '…' : v;
   return { sx: cut(sx), signs: cut(signs) };
+}
+/* ===== MGH ORDER =====
+   Ticking 🏠 MGH in the rounds modal writes a "May go home" order into New Orders, with the home medicines
+   worked out from the patient's medicine orders so far:
+   - every order in the medicine log (admitting orders, then each round, then this round's box) is replayed in order:
+     a later order for the same drug replaces the earlier one, and Hold / D/C / Stop / Shift … to … take it off
+   - a course the med tracker shows as stopped, or already at its planned last day, is left out
+   - oral, syrup, inhaler and topical orders carry over as written; stat / once doses and IV fluids don't
+   - an IV / IM medicine an adult can take by mouth is switched to its tablet (MGH_PO_STEP); others are left out
+     and named in a toast, so they can be added by hand
+   - a tracked antibiotic with a planned course gets "x N days" for the days still left
+   Unticking takes the block out again, as long as it hasn't been edited. */
+const MGH_HEAD = 'May go home', MGH_MEDS_HEAD = 'Home medications:';
+// IV / IM → by mouth (adults). A function gets the IV dose in mg.
+const MGH_PO_STEP = {
+  'Omeprazole': 'Omeprazole 40 mg cap, 1 cap PO OD',
+  'Pantoprazole': 'Pantoprazole 40 mg tab, 1 tab PO OD',
+  'Esomeprazole': 'Esomeprazole 40 mg tab, 1 tab PO OD',
+  'Paracetamol': 'Paracetamol 500 mg tab, 1 tab PO q4h PRN for fever',
+  'Metoclopramide': 'Metoclopramide 10 mg tab, 1 tab PO TID PRN for vomiting',
+  'Metronidazole': 'Metronidazole 500 mg tab, 1 tab PO TID',
+  'Ciprofloxacin': 'Ciprofloxacin 500 mg tab, 1 tab PO BID',
+  'Levofloxacin': mg => `Levofloxacin ${mg === 750 ? 750 : 500} mg tab, 1 tab PO OD`,
+  'Azithromycin': 'Azithromycin 500 mg tab, 1 tab PO OD',
+  'Clindamycin': 'Clindamycin 300 mg cap, 1 cap PO QID',
+  'Cefuroxime': 'Cefuroxime 500 mg tab, 1 tab PO BID',
+  'Ceftriaxone': 'Cefuroxime 500 mg tab, 1 tab PO BID',
+  'Ampicillin-Sulbactam': 'Co-amoxiclav 625 mg tab, 1 tab PO BID',
+  'Co-amoxiclav': 'Co-amoxiclav 625 mg tab, 1 tab PO BID',
+};
+function mghCleanLine(raw) {
+  return String(raw || '').replace(/^\s*—.*?:\s+/, '').replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '')
+    .replace(/^(?:therapeutics|meds?|medications?|home\s+med(?:ication)?s?)\s*:\s*/i, '').replace(/[\s.;]+$/, '').trim();
+}
+// the drug a line is about: its generic from the drug list, else the first word of a dosed order
+function mghDrugOf(text) {
+  const t = expandMeds(text), hit = findDrugIn(t) || findDrugIn(text);
+  if (hit) return { key: hit.gen.toLowerCase(), gen: hit.gen };
+  const dose = rxAmount(text), w = String(text).match(/^[A-Za-z][A-Za-z\-]{3,}/);
+  return dose && w ? { key: w[0].toLowerCase(), gen: w[0] } : null;
+}
+function mghIsFluid(gen) { return !!drugIndex().groups.get(gen)?.some(e => e.f === 'IV fluid'); }
+// the medicine orders still running, in the order they were first written: [{ gen, line }]
+function mghActiveMeds(p, roundText) {
+  const active = new Map();
+  const drop = text => {
+    const low = expandMeds(text).toLowerCase(), d = mghDrugOf(text);
+    if (d) active.delete(d.key);
+    [...active.keys()].forEach(k => { if (wordIndex(low, k) >= 0) active.delete(k); });
+  };
+  const logText = String(p.meds || '').trim() ? p.meds : p.admMeds;
+  medLinesOf([logText, roundText].filter(Boolean).join('\n')).forEach(raw => {
+    let line = mghCleanLine(raw); if (!line) return;
+    const low = line.toLowerCase();
+    if (/^(may go home|mgh|home med)/.test(low)) return;
+    // "Hold Amlodipine if SBP < 100" is a standing condition, not a stop
+    if (/^(hold|discontinue|d\/c|dc|stop|omit|no more)\b/.test(low)) { if (!/\b(if|when|for (?:sbp|bp|hr|rbs|cbg))\b/.test(low)) drop(line); return; }
+    const sw = line.match(/^(?:shift|change|switch)\b(.*?)\bto\b\s*(.*)$/i);
+    if (sw) { if (mghDrugOf(sw[2])) drop(sw[1]); line = sw[2].trim(); if (!line) return; }
+    line = line.replace(/^(?:start|give|add|resume|continue|cont\.?|then|may give|please give)\s+/i, '').trim();
+    const d = mghDrugOf(line); if (!d || mghIsFluid(d.gen)) return;
+    if (rxFreq(expandMeds(line).toLowerCase()) === 'once') return;   // stat / single doses don't go home
+    active.delete(d.key);   // a re-written order moves to where it was last written
+    active.set(d.key, { gen: d.gen, line });
+  });
+  return [...active.values()];
+}
+// the med tracker course for a drug, if any (newest first)
+function mghCourseOf(p, gen) {
+  const name = ABX_ALIAS[gen.toLowerCase()] || gen;
+  return sortedAbx(p.abx).map(([, m]) => m).reverse().find(m => String(m.name || '').toLowerCase() === name.toLowerCase()) || null;
+}
+// → { lines: [...home medicine orders], left: [names of medicines not carried over] }
+function mghHomeMeds(p, roundText) {
+  const ctx = medPatientCtx(p), lines = [], left = [];
+  mghActiveMeds(p, roundText).forEach(({ gen, line }) => {
+    const course = mghCourseOf(p, gen);
+    if (course?.stop) return;
+    const planned = course ? parseInt(course.days) || 0 : 0;
+    const left_days = planned ? planned - abxDay(course) : 0;
+    if (planned && left_days <= 0) return;   // the course is done
+    const t = expandMeds(line).toLowerCase();
+    let cls = rxRouteClass(t);
+    if (!cls) {
+      const forms = (drugIndex().groups.get(gen) || []).map(e => FORM_CLASS[e.f]);
+      cls = forms.length && forms.every(f => f === 'inj') ? 'inj' : 'oral';
+    }
+    let out = '';
+    if (['oral', 'liquid', 'inhal', 'topical'].includes(cls)) out = medStdOrder(rxOneUnit(expandMeds(line)));
+    else if (cls === 'inj' && !ctx.ped && MGH_PO_STEP[gen]) {
+      const step = MGH_PO_STEP[gen], dose = rxAmount(line);
+      out = typeof step === 'function' ? step(dose && dose.u === 'mg' ? dose.v : 0) : step;
+      // the IV dose's "PRN for …" reason follows it to the tablet
+      const prn = line.match(/\bprn\b.*$/i);
+      if (prn && !/\bPRN\b/.test(out)) out += ' ' + prn[0];
+    }
+    if (!out) { left.push(gen); return; }
+    if (planned && rxDays(out.toLowerCase()) == null) out += ` x ${left_days} day${left_days > 1 ? 's' : ''}`;
+    if (!lines.some(l => medStdKey(l) === medStdKey(out))) lines.push(out);
+  });
+  return { lines, left };
+}
+function mghOrderBlock(p, roundText) {
+  const { lines, left } = mghHomeMeds(p, roundText);
+  return { text: [MGH_HEAD, ...(lines.length ? [MGH_MEDS_HEAD, ...lines] : [])].join('\n'), count: lines.length, left };
+}
+let roundsMghBlock = '';
+function roundsMghChanged() {
+  const p = patients[document.getElementById('rounds-id').value]; if (!p) return;
+  const box = document.getElementById('r-orders'), on = document.getElementById('r-mgh').checked;
+  const cur = box.value.replace(/\s+$/, '');
+  if (on) {
+    if (/^\s*(?:may go home|mgh)\b/im.test(cur)) return;   // already written
+    const b = mghOrderBlock(p, cur);
+    roundsMghBlock = b.text;
+    box.value = (cur ? cur + '\n' : '') + b.text;
+    const msg = b.count ? `🏠 MGH order added with ${b.count} home medicine${b.count > 1 ? 's' : ''}` : '🏠 MGH order added (no oral medicines to carry over)';
+    showToast(b.left.length ? `${msg}. Not carried over: ${b.left.join(', ')}` : msg, b.left.length ? 4500 : 2500);
+  } else if (roundsMghBlock && cur.endsWith(roundsMghBlock)) {
+    box.value = cur.slice(0, cur.length - roundsMghBlock.length).replace(/\s+$/, '');
+    roundsMghBlock = '';
+  }
+  box.dispatchEvent(new Event('input'));
+}
+// the home medicines of the last MGH order (this round's, else the charted log) — the Discharge form starts with them
+function mghHomeMedsOf(p) {
+  for (const txt of [p.round?.pending?.orders, p.meds]) {
+    const all = String(txt || '').split('\n');
+    let i = -1;
+    all.forEach((l, n) => { if (/^\s*(?:—.*?:\s+)?home med(?:ication)?s?\s*:/i.test(l)) i = n; });
+    if (i < 0) continue;
+    const out = [];
+    for (let n = i + 1; n < all.length && !/^\s*—/.test(all[n]); n++) if (all[n].trim()) out.push(all[n].trim());
+    if (out.length) return out.join('\n');
+  }
+  return '';
 }
 function closeRoundsModal() { document.getElementById('rounds-modal').classList.remove('open'); }
 
@@ -7302,7 +7439,7 @@ function promptDischarge(id, name) {
     sel.value = DISPOSITION_OPTIONS[0];   // 'Discharged Improved' is the default
     other.style.display = 'none'; other.value = '';
   }
-  document.getElementById('dis-homemeds').value = p.homeMeds || '';
+  document.getElementById('dis-homemeds').value = p.homeMeds || mghHomeMedsOf(p);
   document.getElementById('dis-instructions').value = p.specialInstructions || '';
   updateMedsPreview('dis-homemeds','dis-homemeds-preview');
   document.getElementById('discharge-modal').classList.add('open');
