@@ -1137,7 +1137,7 @@ if ('serviceWorker' in navigator) {
         <div class="form-group"><label>Form</label><select id="dd-form">
           <option>Tablet</option><option>Capsule</option><option>Syrup</option><option>Suspension</option><option>Drops</option><option>Sachet</option>
           <option>Vial</option><option>Ampule</option><option>IV bottle</option><option>Prefilled syringe</option><option>IV fluid</option>
-          <option>Nebule</option><option>MDI</option><option value="DPI">DPI (inhaled capsule)</option><option>Eye ointment</option><option>Eye drops</option><option>Ointment</option><option>Cream</option>
+          <option>Nebule</option><option>MDI</option><option value="DPI">DPI (inhaled capsule)</option><option value="DPI device">DPI (multi-dose device)</option><option>Eye ointment</option><option>Eye drops</option><option>Ointment</option><option>Cream</option>
           <option>piece</option><option>pair</option><option>roll</option><option>bottle</option><option>box</option></select></div>
         <div class="form-group"><label>Strength</label><input type="text" id="dd-strength" placeholder="e.g. 1 g, 250 mg/5 mL"></div>
         <div class="form-group"><label>Category (optional)</label><input type="text" id="dd-category" placeholder="e.g. Antibiotic"></div>
@@ -2164,7 +2164,7 @@ function medFormatOrder(text) {
   try {
     const its = parseRxLine(text);
     const it = its.length === 1 ? its[0] : null, e = it?.calc?.entry;
-    if (e && it.label && (RX_ORAL_UNIT[e.f] || FORM_CLASS[e.f] === 'liquid')) {
+    if (e && it.label && (RX_ORAL_UNIT[e.f] || FORM_CLASS[e.f] === 'liquid' || FORM_CLASS[e.f] === 'inhal')) {
       const sig = String(it.sig || '').replace(/(\d+(?:\.\d+)?)\s*(?:ml|cc)(?![a-z])/gi, '$1 mL').trim();
       r = { t: sig ? `${it.label}, ${sig}` : it.label, label: it.label };
     }
@@ -2328,6 +2328,7 @@ function medListOrders() {
     else if (cls === 'inj') t = `${d.g} ${str.split('/')[0]}`;
     else if (cls === 'liquid') t = `${label},`;
     else if (cls === 'neb') t = `${label}, 1 nebule`;
+    else if (cls === 'inhal') t = `${label}, ${d.f === 'MDI' ? 2 : 1} puff${d.f === 'MDI' ? 's' : ''} inhaled`;
     else t = label;
     t = t.replace(/\s+/g, ' ').trim();
     if (seen.has(t.toLowerCase())) return;
@@ -4973,6 +4974,24 @@ const DRUG_DB_BASE = [
   ['Indacaterol', 'Onbrez', 'DPI', '150 mcg', 'Bronchodilator'],
   ['Indacaterol', 'Onbrez', 'DPI', '300 mcg', 'Bronchodilator'],
   ['Glycopyrronium', 'Seebri', 'DPI', '50 mcg', 'Bronchodilator'],
+  ['Formoterol', 'Foradil', 'DPI', '12 mcg', 'Bronchodilator'],
+  // multi-dose dry powder inhalers (Turbuhaler, Accuhaler, Ellipta): one device, ordered by the puff
+  ['Budesonide + Formoterol', 'Symbicort Turbuhaler', 'DPI device', '160/4.5 mcg', 'Corticosteroid + Bronchodilator'],
+  ['Budesonide + Formoterol', 'Symbicort Turbuhaler', 'DPI device', '80/4.5 mcg', 'Corticosteroid + Bronchodilator'],
+  ['Salmeterol + Fluticasone', 'Seretide Accuhaler', 'DPI device', '50/250 mcg', 'Corticosteroid + Bronchodilator'],
+  ['Salmeterol + Fluticasone', 'Seretide Accuhaler', 'DPI device', '50/500 mcg', 'Corticosteroid + Bronchodilator'],
+  ['Fluticasone furoate + Vilanterol', 'Relvar Ellipta', 'DPI device', '100/25 mcg', 'Corticosteroid + Bronchodilator'],
+  ['Fluticasone furoate + Vilanterol', 'Relvar Ellipta', 'DPI device', '200/25 mcg', 'Corticosteroid + Bronchodilator'],
+  ['Umeclidinium + Vilanterol', 'Anoro Ellipta', 'DPI device', '62.5/25 mcg', 'Bronchodilator'],
+  // metered-dose inhalers
+  ['Salmeterol + Fluticasone', 'Seretide Evohaler', 'MDI', '25/125 mcg', 'Corticosteroid + Bronchodilator'],
+  ['Salmeterol + Fluticasone', 'Seretide Evohaler', 'MDI', '25/250 mcg', 'Corticosteroid + Bronchodilator'],
+  ['Budesonide + Formoterol', 'Vannair', 'MDI', '160/4.5 mcg', 'Corticosteroid + Bronchodilator'],
+  ['Fluticasone propionate', 'Flixotide', 'MDI', '125 mcg/dose', 'Corticosteroid'],
+  ['Beclomethasone', 'Becotide', 'MDI', '250 mcg/dose', 'Corticosteroid'],
+  ['Ipratropium', 'Atrovent', 'MDI', '20 mcg/dose', 'Bronchodilator'],
+  ['Salbutamol + Ipratropium', 'Combivent', 'MDI', '100/20 mcg/dose', 'Bronchodilator'],
+  ['Tiotropium', 'Spiriva Respimat', 'MDI', '2.5 mcg/dose', 'Bronchodilator'],
   ['Salbutamol + Ipratropium', 'Combivent', 'Nebule', '2.5 mL', 'Bronchodilator'],
   ['Budesonide', 'Pulmicort', 'Nebule', '0.5 mg/2 mL', 'Corticosteroid'],
   ['Montelukast', 'Singulair', 'Tablet', '10 mg', 'Antiasthmatic'],
@@ -5127,6 +5146,12 @@ const DRUG_ALIASES = {
   'Salbutamol + Ipratropium': ['salbutamol-ipratropium', 'salbutamol ipratropium', 'combivent'],
   'Glycopyrronium + Indacaterol': ['glycopyrronium/indacaterol', 'glycopyrronium-indacaterol', 'indacaterol + glycopyrronium',
     'indacaterol/glycopyrronium', 'ultibro'],
+  'Budesonide + Formoterol': ['budesonide/formoterol', 'budesonide-formoterol', 'formoterol + budesonide', 'symbicort', 'turbuhaler'],
+  'Salmeterol + Fluticasone': ['salmeterol/fluticasone', 'fluticasone + salmeterol', 'fluticasone/salmeterol', 'salmeterol-fluticasone', 'seretide', 'accuhaler', 'evohaler'],
+  'Fluticasone furoate + Vilanterol': ['fluticasone furoate/vilanterol', 'fluticasone + vilanterol', 'fluticasone/vilanterol', 'relvar'],
+  'Umeclidinium + Vilanterol': ['umeclidinium/vilanterol', 'anoro'],
+  'Fluticasone propionate': ['fluticasone', 'flixotide'],
+  'Beclomethasone': ['beclomethasone dipropionate', 'becotide', 'beclometasone'],
   'Ferrous sulfate + Folic acid': ['ferrous sulfate', 'feso4 + folic acid', 'feso4'],
   'Co-amoxiclav': ['co-amoxiclav', 'coamoxiclav', 'amoxicillin-clavulanate', 'amoxicillin clavulanate'],
   'Ampicillin-Sulbactam': ['ampicillin sulbactam', 'ampi-sul', 'ampisul', 'ampicillin-sulbactam'],
@@ -5166,7 +5191,7 @@ const DRUG_ALIASES = {
 let customDrugs = {};
 let drugIndexCache = null;
 // a capsule inhaler a staff member added as an MDI before the list had DPIs is read as the built-in DPI instead
-const DRUG_DPI_GENERICS = new Set(DRUG_DB_BASE.filter(r => r[2] === 'DPI').map(r => r[0].toLowerCase()));
+const DRUG_DPI_GENERICS = new Set(DRUG_DB_BASE.filter(r => /^DPI/.test(r[2]) && !DRUG_DB_BASE.some(x => x[0] === r[0] && x[2] === 'MDI')).map(r => r[0].toLowerCase()));
 function allDrugs() {
   return [
     ...DRUG_DB_BASE.map(([g, b, f, s, c, x]) => ({ g, b, f, s, c, s2: !!x?.s2, bottle: !!x?.bottle, free: !!x?.free })),
@@ -5189,14 +5214,14 @@ function drugIndex() {
 }
 const FORM_CLASS = { 'Vial': 'inj', 'Ampule': 'inj', 'IV bottle': 'inj', 'Prefilled syringe': 'inj',
   'Tablet': 'oral', 'Capsule': 'oral', 'Sachet': 'oral', 'Syrup': 'liquid', 'Suspension': 'liquid', 'Drops': 'liquid',
-  'Nebule': 'neb', 'MDI': 'inhal', 'DPI': 'dpi', 'Eye ointment': 'topical', 'Ointment': 'topical', 'Cream': 'topical', 'Eye drops': 'topical',
+  'Nebule': 'neb', 'MDI': 'inhal', 'DPI': 'dpi', 'DPI device': 'inhal', 'Eye ointment': 'topical', 'Ointment': 'topical', 'Cream': 'topical', 'Eye drops': 'topical',
   'IV fluid': 'fluid' };
 const RX_FORMS = Object.keys(FORM_CLASS).concat(['piece', 'pair', 'roll', 'bottle', 'box']);
 // dispensed as one bottle / tube / inhaler — no tablet-style count
 const RX_ONE_CONTAINER = new Set(['liquid', 'inhal', 'topical']);
 const RX_FORM_PRINT = { 'Vial': 'vial', 'Ampule': 'amp', 'IV bottle': 'IV bottle', 'Prefilled syringe': 'prefilled syringe',
   'Tablet': 'tab', 'Capsule': 'cap', 'Sachet': 'sachet', 'Syrup': 'syrup', 'Suspension': 'suspension', 'Drops': 'drops',
-  'Nebule': 'nebule', 'MDI': 'inhaler (MDI)', 'DPI': 'DPI', 'Eye ointment': 'eye ointment', 'Ointment': 'ointment', 'Cream': 'cream', 'Eye drops': 'eye drops' };
+  'Nebule': 'nebule', 'MDI': 'inhaler (MDI)', 'DPI': 'DPI', 'DPI device': 'DPI', 'Eye ointment': 'eye ointment', 'Ointment': 'ointment', 'Cream': 'cream', 'Eye drops': 'eye drops' };
 function drugLabel(d) { return [d.g, d.s, RX_FORM_PRINT[d.f] || ''].filter(Boolean).join(' ').replace(/\s+/g, ' '); }
 
 function wordIndex(t, key) {
@@ -5281,7 +5306,7 @@ function rxRouteClass(t) {
   if (/\bneb\w*/.test(t)) return 'neb';
   // a capsule inhaler (dry powder): "DPI", "inhaled", "via Breezhaler", "Rotacap", "HandiHaler"
   if (/\b(dpi|inhaled|breez\w*|rotacaps?|rotahaler|handihaler|inhalation caps?\w*)\b/.test(t)) return 'dpi';
-  if (/\b(mdi|puffs?|inhaler)\b/.test(t)) return 'inhal';
+  if (/\b(mdi|puffs?|inhalers?|inhalations?|turbuhaler|accuhaler|diskus|ellipta|evohaler|respimat)\b/.test(t)) return 'inhal';
   if (/\b(iv|ivtt|ivp|im|sc|sq|subcut\w*|id|infusion|slow iv)\b/.test(t)) return 'inj';
   if (/\b(syr|syrup|susp\w*|drops|tsp)\b/.test(t)) return 'liquid';
   if (/\b(tabs?|tablets?|caps?|capsules?|po|sachets?|orally|per orem)\b/.test(t)) return 'oral';
@@ -5353,6 +5378,19 @@ function rxPickEntry(group, cls, form, dose) {
     if (best) return best.e;
   }
   return c[0];
+}
+// an inhaler sold in more than one device / strength: the device the order names (MDI / Evohaler vs Turbuhaler /
+// Accuhaler / Ellipta), then the strength — a combination's "25/250" matched as written
+function rxPickInhaler(group, after, entry) {
+  const t = String(after || '').toLowerCase();
+  let c = group.filter(e => ['inhal', 'dpi'].includes(FORM_CLASS[e.f]));
+  const want = /\b(mdi|evohaler|respimat)\b/.test(t) ? ['MDI'] : /\b(turbuhaler|accuhaler|diskus|ellipta)\b/.test(t) ? ['DPI device']
+    : /\b(breez\w*|handihaler|rotacaps?|caps?|capsules?)\b/.test(t) ? ['DPI'] : /\bdpi\b/.test(t) ? ['DPI', 'DPI device'] : null;
+  if (want && c.some(e => want.includes(e.f))) c = c.filter(e => want.includes(e.f));
+  const nums = x => (String(x || '').match(/^\D*?(\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?)/) || [, ''])[1].replace(/\s+/g, '');
+  const n = nums(t.replace(/\b\d+(?:\.\d+)?\s*(?:puffs?|inhalations?|caps?|capsules?)\b.*$/, ''));
+  const hit = n && c.find(e => nums(e.s) === n);
+  return hit || (c.includes(entry) ? entry : c[0] || entry);
 }
 function rxQty(calc, defDays) {
   if (!calc) return '';
@@ -5539,6 +5577,7 @@ function parseRxLine(rawLine, depth) {
   const dose = rxAmount(after);
   const cls = route0, form = rxExplicitForm(after.toLowerCase());
   let entry = rxPickEntry(group, cls, form, dose);
+  if (entry && ['inhal', 'dpi'].includes(FORM_CLASS[entry.f])) entry = rxPickInhaler(group, after, entry);
   // a tablet / capsule order with no count ("Rosuvastatin 20 mg tab OD") is 1 tab of the strength ordered —
   // never "2 × 10 mg tabs". A strength the drug list doesn't carry is printed as ordered, flagged to check.
   let strengthNote = '';
@@ -5577,6 +5616,13 @@ function parseRxLine(rawLine, depth) {
   else if (FORM_CLASS[entry.f] === 'neb') sig = sig.replace(/^(?:\d+(?:\.\d+)?\s*(?:mg|mcg)\s*\/\s*\d*(?:\.\d+)?\s*ml\s*)?(?:nebules?|nebs?)\b[,.]?\s*/i, '').trim() || sig;
   // the item already says "amp" / "vial" — drop it from the sig unless it's a count ("1 amp IV now" stays)
   else if (FORM_CLASS[entry.f] === 'inj') sig = sig.replace(/(?<!\d\s*)\b(?:amps?|ampules?|ampoules?|ampuls?|vials?|inj\.?|injections?)(?![a-z])[,.]?\s*/gi, '').replace(/\s+/g, ' ').replace(/^[\s,;:.\-–]+/, '').trim() || sig;
+  // an inhaler: the item already names it and its strength — "Seretide 25/250 MDI 2 puffs BID" → "2 puffs inhaled BID"
+  else if (FORM_CLASS[entry.f] === 'inhal') {
+    let s0 = sig, prev;
+    do { prev = s0; s0 = s0.replace(/^(?:\d+(?:\.\d+)?\s*\/\s*\d+(?:\.\d+)?\s*(?:mcg|mg)?(?:\s*\/\s*(?:dose|puff|actuation))?|\d+(?:\.\d+)?\s*(?:mcg|mg)(?:\s*\/\s*(?:dose|puff|actuation))?|inhalers?|\((?:mdi|dpi)\)|mdi|dpi|turbuhaler|accuhaler|diskus|ellipta|evohaler|respimat)(?![a-z0-9])[,.]?\s*/i, ''); } while (s0 !== prev);
+    s0 = s0.replace(/^(\d+(?:\.\d+)?)\s*(?:puffs?|inhalations?)(?![a-z])(?:\s*inhaled\b)?/i, (m, k) => `${k} puff${+k > 1 ? 's' : ''} inhaled`);
+    sig = s0 || sig;
+  }
   else if (FORM_CLASS[entry.f] === 'topical') sig = sig.replace(/^(?:\d+(?:\.\d+)?\s*%\s*)?(?:eye\s+)?(?:oint(?:ment)?|cream|drops?)\b\.?\s*/i, '');
   const it = rxItem({ label: drugLabel(entry), sig, src: rawLine, calc, s2: entry.s2 });
   if (entry.s2) { it.on = false; it.note = 'S2 drug — needs the yellow prescription; write it by hand'; }
@@ -5891,6 +5937,7 @@ function rxPlainSig(sig, it) {
   R(/(\d+\s*\/\s*\d+|\d+(?:\.\d+)?|½)\s*(?:caps?|capsules?)\b\.?/gi, (m, n) => `${n} ${plural(n, 'capsule')}`);
   // a capsule inhaler: "1 capsule inhaled once a day" → "Inhale the contents of 1 capsule using the inhaler once a day"
   R(/^\s*(\d+(?:\.\d+)?\s+capsules?)\s+inhaled\b/i, ' Inhale the contents of $1 using the inhaler');
+  R(/^\s*(\d+(?:\.\d+)?)\s*(?:puffs?|inhalations?)(?:\s+inhaled)?\b/i, (m, n) => ` Inhale ${n} ${plural(n, 'puff')}`);
   R(/(\d+(?:\.\d+)?)\s*sachets?\b/gi, (m, n) => `${n} ${plural(n, 'sachet')}`);
   R(/(\d+(?:\.\d+)?)\s*(?:nebs?|nebules?)\b/gi, (m, n) => `${n} ${plural(n, 'nebule')}`);
   R(/(\d+(?:\.\d+)?)\s*(?:gtts?)\b(?!\s*\/)/gi, (m, n) => `${n} ${plural(n, 'drop')}`);
