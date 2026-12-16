@@ -3719,6 +3719,26 @@ function roundsPrevFindings(p) {
    - a tracked antibiotic with a planned course gets "x N days" for the days still left; a switched one with no
      planned course finishes the usual course (MGH_USUAL_DAYS) counted from its first IV dose
    Unticking takes the block out again, as long as it hasn't been edited. */
+// the usual home instructions, after the home medicines: for a newborn, and for a mother who has delivered
+const MGH_NB_INSTRUCTIONS = [
+  'Breastfeed only, on demand, at least every 2 to 3 hours',
+  'Keep the cord clean and dry; no binder, powder or herbs on the cord',
+  'Bathe daily with lukewarm water; keep the baby warm',
+  'Get the newborn screening result and complete the baby\'s vaccines at the health center',
+  'Bring the baby back at once for poor feeding, fever or cold to touch, fast or hard breathing, yellow skin down to the legs or palms, seizures, too sleepy or weak, vomiting, or a red, smelly or pus-draining cord',
+];
+const MGH_MOTHER_INSTRUCTIONS = [
+  'Breastfeed the baby on demand',
+  'Wash the perineum with clean water after each urination and bowel movement; change pads often',
+  'Eat a balanced diet and drink plenty of fluids',
+  'Go to the health center for family planning counseling',
+  'Come back at once for heavy bleeding (a pad soaked within an hour), foul-smelling discharge, fever, severe headache or blurred vision, seizures, hard breathing, severe abdominal pain, or a painful red breast or calf',
+];
+function mghInstructions(p) {
+  if (medPatientCtx(p).nb) return MGH_NB_INSTRUCTIONS;
+  if (p.admitType === 'parturient' && p.obDelivery && p.obDelivery !== OB_IN_LABOR) return MGH_MOTHER_INSTRUCTIONS;
+  return [];
+}
 const MGH_HEAD = 'May go home', MGH_MEDS_HEAD = 'Home medications:', MGH_FOLLOW_UP = 'Follow up at OPD after 1 week';
 // IV / IM → by mouth (adults). A function gets the IV dose in mg.
 const MGH_PO_STEP = {
@@ -3850,6 +3870,8 @@ function mghHomeMeds(p, roundText) {
   let heplock = false;
   mghActiveMeds(p, roundText).forEach(({ gen, line, maint, since }) => {
     if (maint) { if (!lines.includes(line)) lines.push(line); return; }   // taken at home before, kept as written
+    // a newborn's birth prophylaxis (Vitamin K, Erythromycin eye ointment, Hepatitis B vaccine, BCG) is given here, not at home
+    if (ctx.nb && NB_PROPH_ITEMS.some(([, re]) => re.test(line))) return;
     const course = mghCourseOf(p, gen);
     if (course?.stop) return;
     let planned = course ? parseInt(course.days) || 0 : 0;
@@ -3897,8 +3919,9 @@ function mghHomeMeds(p, roundText) {
 }
 function mghOrderBlock(p, roundText) {
   const { lines, left, heplock } = mghHomeMeds(p, roundText);
+  const instr = mghInstructions(p);
   return { text: [MGH_HEAD + (heplock ? ' with heplock to complete IV antibiotics' : ''), ...(lines.length ? [MGH_MEDS_HEAD, ...lines] : []),
-    MGH_FOLLOW_UP].join('\n'), count: lines.length, left };
+    ...(instr.length ? ['Home instructions:', ...instr] : []), MGH_FOLLOW_UP].join('\n'), count: lines.length, left };
 }
 let roundsMghBlock = '';
 function roundsMghChanged() {
@@ -3926,7 +3949,20 @@ function mghHomeMedsOf(p) {
     all.forEach((l, n) => { if (/^\s*(?:—.*?:\s+)?home med(?:ication)?s?\s*:/i.test(l)) i = n; });
     if (i < 0) continue;
     const out = [];
-    for (let n = i + 1; n < all.length && !/^\s*—/.test(all[n]) && !/^\s*follow[\s-]*up\b/i.test(all[n]); n++) if (all[n].trim()) out.push(all[n].trim());
+    for (let n = i + 1; n < all.length && !/^\s*—/.test(all[n]) && !/^\s*(?:follow[\s-]*up\b|home instructions\s*:)/i.test(all[n]); n++) if (all[n].trim()) out.push(all[n].trim());
+    if (out.length) return out.join('\n');
+  }
+  return '';
+}
+// the home instructions of the last MGH order — the Discharge form's Special Instructions start with them
+function mghInstructionsOf(p) {
+  for (const txt of [p.round?.pending?.orders, p.meds]) {
+    const all = String(txt || '').split('\n');
+    let i = -1;
+    all.forEach((l, n) => { if (/^\s*(?:—.*?:\s+)?home instructions\s*:/i.test(l)) i = n; });
+    if (i < 0) continue;
+    const out = [];
+    for (let n = i + 1; n < all.length && !/^\s*—/.test(all[n]); n++) if (all[n].trim()) out.push(all[n].trim());
     if (out.length) return out.join('\n');
   }
   return '';
@@ -7537,7 +7573,7 @@ function promptDischarge(id, name) {
     other.style.display = 'none'; other.value = '';
   }
   document.getElementById('dis-homemeds').value = p.homeMeds || mghHomeMedsOf(p);
-  document.getElementById('dis-instructions').value = p.specialInstructions || '';
+  document.getElementById('dis-instructions').value = p.specialInstructions || mghInstructionsOf(p);
   updateMedsPreview('dis-homemeds','dis-homemeds-preview');
   document.getElementById('discharge-modal').classList.add('open');
 }
