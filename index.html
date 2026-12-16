@@ -3714,7 +3714,8 @@ function roundsPrevFindings(p) {
    - a course the med tracker shows as stopped, or already at its planned last day, is left out
    - oral, syrup, inhaler and topical orders carry over as written; stat / once doses and IV fluids don't
    - an IV / IM medicine is switched by mouth: an adult's to its tablet (MGH_PO_STEP), a child's to the usual syrup
-     dosed by weight (MGH_PED_PO); others (and a newborn's) are left out and named in a toast, to be added by hand
+     dosed by weight (MGH_PED_PO); a newborn's IV antibiotics stay IV for 7 days in
+     all, sent home with a heplock; others are left out and named in a toast, to be added by hand
    - a tracked antibiotic with a planned course gets "x N days" for the days still left; a switched one with no
      planned course finishes the usual course (MGH_USUAL_DAYS) counted from its first IV dose
    Unticking takes the block out again, as long as it hasn't been edited. */
@@ -3846,6 +3847,7 @@ function mghCourseOf(p, gen) {
 // → { lines: [...home medicine orders], left: [names of medicines not carried over] }
 function mghHomeMeds(p, roundText) {
   const ctx = medPatientCtx(p), lines = [], left = [];
+  let heplock = false;
   mghActiveMeds(p, roundText).forEach(({ gen, line, maint, since }) => {
     if (maint) { if (!lines.includes(line)) lines.push(line); return; }   // taken at home before, kept as written
     const course = mghCourseOf(p, gen);
@@ -3861,6 +3863,16 @@ function mghHomeMeds(p, roundText) {
     }
     let out = '';
     if (['oral', 'liquid', 'inhal', 'topical'].includes(cls)) out = medStdOrder(rxOneUnit(expandMeds(line)));
+    else if (cls === 'inj' && ctx.nb && ABX_ALIAS[gen.toLowerCase()]) {
+      // a newborn's IV antibiotics (Ampicillin + Gentamicin) are finished at home through a heplock: 7 days in all
+      out = rxOneUnit(expandMeds(line)).replace(/\s*\(ANST\)/i, '');
+      if (!planned) {
+        planned = 7;
+        left_days = planned - (course ? abxDay(course) : days(since));
+        if (left_days <= 0) { left.push(gen + ' (7 days done)'); return; }
+      }
+      heplock = true;
+    }
     else if (cls === 'inj' && (ctx.ped ? !ctx.nb && MGH_PED_PO[gen] : MGH_PO_STEP[gen])) {
       if (ctx.ped) out = medStdOrder(mghPedOrder(MGH_PED_PO[gen], ctx.wt));
       else {
@@ -3881,11 +3893,12 @@ function mghHomeMeds(p, roundText) {
     if (planned && rxDays(out.toLowerCase()) == null) out += ` x ${left_days} day${left_days > 1 ? 's' : ''}`;
     if (!lines.some(l => medStdKey(l) === medStdKey(out))) lines.push(out);
   });
-  return { lines, left };
+  return { lines, left, heplock };
 }
 function mghOrderBlock(p, roundText) {
-  const { lines, left } = mghHomeMeds(p, roundText);
-  return { text: [MGH_HEAD, ...(lines.length ? [MGH_MEDS_HEAD, ...lines] : []), MGH_FOLLOW_UP].join('\n'), count: lines.length, left };
+  const { lines, left, heplock } = mghHomeMeds(p, roundText);
+  return { text: [MGH_HEAD + (heplock ? ' with heplock to complete IV antibiotics' : ''), ...(lines.length ? [MGH_MEDS_HEAD, ...lines] : []),
+    MGH_FOLLOW_UP].join('\n'), count: lines.length, left };
 }
 let roundsMghBlock = '';
 function roundsMghChanged() {
