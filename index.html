@@ -2208,6 +2208,8 @@ function medStdOralParts(t) {
 }
 function medStdOrder(text) {
   let t = String(text || '').replace(/\s+/g, ' ').trim();
+  // "Amlodipine 10mg/tab 1 tab OD" → "Amlodipine 10mg tab 1 tab OD"
+  t = t.replace(/(\d)\s*(mg|mcg|g|gm)\s*\/\s*(tab|cap)s?\b/gi, '$1$2 $3');
   if (!t) return t;
   // a combination's strengths written as one: "50mg / 500mg" → "50/500 mg" (the drug list's "800/160 mg")
   t = t.replace(/(\d+(?:\.\d+)?)\s*(mg|mcg|g)\s*\/\s*(\d+(?:\.\d+)?)\s*(mg|mcg|g)(?![a-z\/])/gi,
@@ -3673,7 +3675,7 @@ function openRoundsModal(id) {
   document.getElementById('r-room').value = p.room || '';
   document.getElementById('r-priority').checked = !!p.priority;
   document.getElementById('r-mgh').checked = !!p.mgh;
-  roundsMghBlock = '';
+  roundsMghBlock = [];
   const pend = p.round?.pending || {};
   // older pending notes kept symptoms and signs in one box — they open in Symptoms
   const split = pend.sx !== undefined || pend.signs !== undefined;
@@ -3836,7 +3838,8 @@ function mghActiveMeds(p, roundText) {
     // a re-written order moves to where it was last written; the course still counts from its first day
     const since = active.get(d.key)?.since || on;
     active.delete(d.key);
-    active.set(d.key, { gen: d.gen, line, since });
+    // typed: written in this round's box already, so the MGH order doesn't repeat it
+    active.set(d.key, { gen: d.gen, line, since, typed: n >= logN });
   });
   return [...active.values()];
 }
@@ -3874,7 +3877,8 @@ function mghCourseOf(p, gen) {
 function mghHomeMeds(p, roundText) {
   const ctx = medPatientCtx(p), lines = [], left = [];
   let heplock = false;
-  mghActiveMeds(p, roundText).forEach(({ gen, line, maint, since }) => {
+  mghActiveMeds(p, roundText).forEach(({ gen, line, maint, since, typed }) => {
+    if (typed) return;
     if (maint) { if (!lines.includes(line)) lines.push(line); return; }   // taken at home before, kept as written
     // a newborn's birth prophylaxis (Vitamin K, Erythromycin eye ointment, Hepatitis B vaccine, BCG) is given here, not at home
     if (ctx.nb && NB_PROPH_ITEMS.some(([, re]) => re.test(line))) return;
@@ -3928,24 +3932,37 @@ function mghHomeMeds(p, roundText) {
 function mghOrderBlock(p, roundText) {
   const { lines, left, heplock } = mghHomeMeds(p, roundText);
   const instr = mghInstructions(p);
-  return { text: [MGH_HEAD + (heplock ? ' with heplock to complete IV antibiotics' : ''), ...(lines.length ? [MGH_MEDS_HEAD, ...lines] : []),
-    ...(instr.length ? ['Home instructions:', ...instr] : []), MGH_FOLLOW_UP].join('\n'), count: lines.length, left };
+  const head = MGH_HEAD + (heplock ? ' with heplock to complete IV antibiotics' : '');
+  const meds = (lines.length ? [MGH_MEDS_HEAD, ...lines] : []).join('\n');
+  const tail = [...(instr.length ? ['Home instructions:', ...instr] : []), MGH_FOLLOW_UP].join('\n');
+  return { head, meds, tail, text: [head, meds, tail].filter(Boolean).join('\n'), count: lines.length, left };
 }
-let roundsMghBlock = '';
+let roundsMghBlock = [];   // the pieces the MGH switch wrote, so unticking can take them out
 function roundsMghChanged() {
   const p = patients[document.getElementById('rounds-id').value]; if (!p) return;
   const box = document.getElementById('r-orders'), on = document.getElementById('r-mgh').checked;
   const cur = box.value.replace(/\s+$/, '');
   if (on) {
-    if (/^\s*(?:may go home|mgh)\b/im.test(cur)) return;   // already written
+    if (/^\s*home med(?:ication)?s?\s*:/im.test(cur)) return;   // already written
     const b = mghOrderBlock(p, cur);
-    roundsMghBlock = b.text;
-    box.value = (cur ? cur + '\n' : '') + b.text;
+    // "May go home" already typed: the rest of the order goes right under it
+    // (with the medicines under it and the instructions / follow-up at the end)
+    const lines = cur ? cur.split('\n') : [], at = lines.findIndex(l => /^\s*(?:may go home|mgh)\b/i.test(l));
+    if (at >= 0) {
+      if (b.meds) lines.splice(at + 1, 0, b.meds);
+      lines.push(b.tail);
+      roundsMghBlock = [b.meds, b.tail].filter(Boolean);
+      box.value = lines.join('\n');
+    } else {
+      roundsMghBlock = [b.text];
+      box.value = (cur ? cur + '\n' : '') + b.text;
+    }
     const msg = b.count ? `🏠 MGH order added with ${b.count} home medicine${b.count > 1 ? 's' : ''}` : '🏠 MGH order added (no oral medicines to carry over)';
     showToast(b.left.length ? `${msg}. Not carried over: ${b.left.join(', ')}` : msg, b.left.length ? 4500 : 2500);
-  } else if (roundsMghBlock && cur.endsWith(roundsMghBlock)) {
-    box.value = cur.slice(0, cur.length - roundsMghBlock.length).replace(/\s+$/, '');
-    roundsMghBlock = '';
+  } else if (roundsMghBlock.length && roundsMghBlock.every(x => cur.includes(x))) {
+    let v = cur; roundsMghBlock.forEach(x => { v = v.replace(x, ''); });
+    box.value = v.replace(/\n{2,}/g, '\n').replace(/^\n+|\s+$/g, '');
+    roundsMghBlock = [];
   }
   box.dispatchEvent(new Event('input'));
 }
