@@ -650,9 +650,9 @@ if ('serviceWorker' in navigator) {
         <div class="form-group full">
           <label>Admission Type</label>
           <div class="type-tabs" id="admit-type-tabs">
-            <div class="type-tab active" data-t="general" onclick="setAdmitType('general')">🧍 General</div>
-            <div class="type-tab" data-t="parturient" onclick="setAdmitType('parturient')">🤰 Parturient / OB</div>
-            <div class="type-tab" data-t="newborn" onclick="setAdmitType('newborn')">👶 Newborn</div>
+            <div class="type-tab active" data-t="general" onclick="pickAdmitType('general')">🧍 General</div>
+            <div class="type-tab" data-t="parturient" onclick="pickAdmitType('parturient')">🤰 Parturient / OB</div>
+            <div class="type-tab" data-t="newborn" onclick="pickAdmitType('newborn')">👶 Newborn</div>
           </div>
         </div>
         <div class="form-group full">
@@ -4088,6 +4088,25 @@ function setAdmitType(t) {
   autoUpdateHistory();
 }
 
+// The Admission Type tabs. On a SAVED chart a tab would turn that chart itself into the other
+// type: a mother's chart switched to 👶 Newborn and saved became the baby's chart, her OB details
+// dropped and no baby chart made (Dec 19 report). So on a mother's chart the Newborn tab saves her
+// chart as it stands and opens a NEW chart for her baby, as 👶 Admit Newborn on her card does; any
+// other type change on a saved chart that would drop its OB / newborn details asks first.
+async function pickAdmitType(t) {
+  const id = document.getElementById('edit-id').value;
+  if (!id || !patients[id] || t === currentAdmitType) { setAdmitType(t); return; }
+  if (t === 'newborn' && currentAdmitType === 'parturient') {
+    if (await savePatient()) openAdmitNewbornModal(id);
+    return;
+  }
+  const fields = currentAdmitType === 'parturient' ? OB_FIELDS : currentAdmitType === 'newborn' ? NB_FIELDS : [];
+  const filled = fields.some(f => (document.getElementById('f-' + f)?.value || '').trim());
+  const name = { general: 'General', parturient: 'Parturient', newborn: 'Newborn' };
+  if (filled && !confirm(`Change this saved chart from ${name[currentAdmitType]} to ${name[t]}? Saving it will remove its ${currentAdmitType === 'parturient' ? 'OB' : 'newborn'} details.`)) return;
+  setAdmitType(t);
+}
+
 // LMP → EDC by Naegele's rule (LMP + 1 year − 3 months + 7 days), and AOG in completed
 // weeks + days as of today. Every LMP change recalculates both (a corrected LMP must move them —
 // they used to fill only when blank, so fixing a mistyped LMP left them stale). A different EDC/AOG
@@ -7445,11 +7464,11 @@ function restoreAdmitDraft(k) {
 // same baby as TWO records — the mother's score then counted a twin (G1P1 (1002)).
 let savingPatient = false;
 async function savePatient() {
-  if (savingPatient) return;
+  if (savingPatient) return false;
   savingPatient = true;
   const btn = document.getElementById('save-patient-btn');
   if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
-  try { await savePatientNow(); }
+  try { return await savePatientNow(); }
   finally { savingPatient = false; if (btn) { btn.disabled = false; btn.textContent = 'Save Patient'; } }
 }
 async function savePatientNow() {
@@ -7529,7 +7548,7 @@ async function savePatientNow() {
   if (existingId) {
     closeModal();
     showToast('✓ Patient updated');
-    return;
+    return true;
   }
   // A newly admitted patient can silently fail to appear if a ward tab, search text, or a
   // Priority/Today/Doctor filter from earlier browsing is still active — reset the view so the
@@ -7544,6 +7563,7 @@ async function savePatientNow() {
   openEditModal(id);
   document.getElementById('modal-title').textContent = '✓ Admitted — ' + (data.name || '');
   showToast('✓ Admitted and saved — now Notes → iHOMIS, ℞ Rx, Lab/Imaging, then Close', 4000);
+  return true;
 }
 
 // "1-0-0-1" / "1001" / blank → [T, P, A, L]; null when it can't be read as four numbers (left alone)
