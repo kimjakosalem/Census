@@ -4091,6 +4091,10 @@ function setAdmitType(t) {
     if (!pr.value.trim()) pr.value = NB_PROPH_ITEMS.map(([lbl]) => lbl).join(', ');
     if (!sc.value.trim()) sc.value = NB_SCREEN_GROUPS.map(([, , opts]) => opts[0]).join('; ');
   }
+  // standard orders auto-filled for the previous type go too (only what's still untouched), and a
+  // NEW newborn admission gets its standard orders filled in straight away — no ⚡ press needed
+  withdrawAutoOrders();
+  if (t === 'newborn' && !document.getElementById('edit-id').value) autoFillStdOrders('newborn');
   // CC / HPI / PMH / PE written for the previous type are stale the moment the type changes
   HIST_AUTO_KEYS.forEach(k => { const el = document.getElementById('f-' + k); if (el && lastAutoHist[k] && el.value.trim() === lastAutoHist[k]) el.value = ''; });
   lastAutoHist = {};
@@ -4928,7 +4932,8 @@ function updateStdOrdersBtn() {
   document.getElementById('std-oxy-row').style.display = k && ORDER_SETS[k].ivfOxy ? 'flex' : 'none';
   document.getElementById('std-orders-btn').textContent = k ? `⚡ Fill standard ${ORDER_SETS[k].label} orders` : '⚡ Standard orders';
   const del = document.getElementById('f-obDelivery').value;
-  document.getElementById('std-orders-hint').textContent = k ? 'fills Diet, IVF, Labs, Meds and Plan — edit anything that differs'
+  document.getElementById('std-orders-hint').textContent = k === 'newborn' && lastAutoOrders ? 'filled in automatically — edit anything that differs'
+    : k ? 'fills Diet, IVF, Labs, Meds and Plan — edit anything that differs'
     : !del ? 'Pick the Delivery type above first (in labor or delivered)'
     : 'No standard set for this delivery type';
 }
@@ -4939,6 +4944,33 @@ function stdOxyChanged() {
   const k = stdOrdersKind(), set = ORDER_SETS[k]; if (!set?.ivfOxy) return;
   const ivf = document.getElementById('f-ivf'), v = ivf.value.trim();
   if (v === set.ivf || v === set.ivfOxy) ivf.value = stdIvfFor(set);
+}
+// Newborn standard orders fill themselves on a new admission (Kim, Dec 20). Only EMPTY boxes are
+// filled, nothing is asked, and what was filled is remembered so a switch to another Admission
+// Type takes back whatever is still exactly as filled. The ⚡ button still re-fills on demand.
+let lastAutoOrders = null;
+function autoFillStdOrders(k) {
+  const set = ORDER_SETS[k]; if (!set) return;
+  const el = id => document.getElementById(id);
+  const auto = { boxes: {}, labs: [] };
+  [['f-diet', set.diet], ['f-ivf', stdIvfFor(set)], ['f-meds', set.meds], ['f-plan', set.plan]].forEach(([id, v]) => {
+    if (v && !el(id).value.trim()) { el(id).value = v; auto.boxes[id] = v; }
+  });
+  set.labs.forEach(n => { if (!currentLabsPending.includes(n)) { currentLabsPending.push(n); auto.labs.push(n); } });
+  if (auto.labs.length) { sortLabsPending(); renderLabsPicker(); renderLabsPendingList(); syncLabsOrderedField(); }
+  updateMedsPreview('f-meds', 'f-meds-preview');
+  updateMedsPreview('f-plan', 'f-plan-preview');
+  lastAutoOrders = auto;
+}
+function withdrawAutoOrders() {
+  const auto = lastAutoOrders; lastAutoOrders = null; if (!auto) return;
+  Object.entries(auto.boxes).forEach(([id, v]) => { const e = document.getElementById(id); if (e && e.value.trim() === v) e.value = ''; });
+  if (auto.labs.length) {
+    currentLabsPending = currentLabsPending.filter(n => !auto.labs.includes(n));
+    renderLabsPicker(); renderLabsPendingList(); syncLabsOrderedField();
+  }
+  updateMedsPreview('f-meds', 'f-meds-preview');
+  updateMedsPreview('f-plan', 'f-plan-preview');
 }
 function fillStandardOrders() {
   const k = stdOrdersKind();
@@ -7308,6 +7340,7 @@ function openAdmitModal() {
   document.getElementById('modal-title').textContent = 'Admit New Patient';
   document.getElementById('edit-id').value = '';
   clearForm();
+  lastAutoOrders = null;
   document.getElementById('std-oxy').checked = false;
   setAdmitType('general');
   document.getElementById('f-date').value = localDateStr(Date.now());
@@ -7336,6 +7369,7 @@ function openEditModal(id) {
   const p = patients[id]; if (!p) return;
   document.getElementById('modal-title').textContent = 'Edit — ' + (p.name||'');
   document.getElementById('edit-id').value = id;
+  lastAutoOrders = null;
   document.getElementById('std-oxy').checked = false;
   if (id !== justAdmittedId) { justAdmittedId = null; admitDraftId = null; }
   document.getElementById('admit-draft-banner').style.display = 'none';
@@ -7486,6 +7520,7 @@ function discardAdmitDraft(k) { deleteAdmitDraft(k); renderAdmitDraftBanner(); }
 function restoreAdmitDraft(k) {
   const d = readAdmitDrafts()[k]; if (!d) { renderAdmitDraftBanner(); return; }
   setAdmitType(d.type || 'general');
+  lastAutoOrders = null;
   Object.entries(d.fields).forEach(([id, v]) => {
     const el = document.getElementById(id); if (!el) return;
     if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
