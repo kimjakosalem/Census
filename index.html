@@ -1229,6 +1229,7 @@ if ('serviceWorker' in navigator) {
       <div class="footer-tools">
       <button class="btn btn-outline" onclick="openRxFromOpd()" title="Print prescriptions (A6) for this visit's medicines">℞ Rx</button>
       <button class="btn btn-outline" onclick="openReqFromOpd()" title="Print Lab / Imaging request slips (A6) for this visit's labs">🧪 Lab/Imaging</button>
+      <button class="btn btn-outline" onclick="openIhomisFromOpd()" title="Copy this consult (History, PE, Diagnosis, Plan) to iHOMIS one line at a time">📋 Notes → iHOMIS</button>
       </div>
       <button class="btn btn-outline footer-cancel" onclick="closeOpdModal()">Cancel</button>
       <button class="btn btn-primary" id="opd-save-btn" onclick="saveOpd()">Save Consult</button>
@@ -8808,6 +8809,38 @@ function openReqFromOpd() {
   const p = opdFormPatient();
   if (!p.name) { showToast('⚠️ Enter the patient name first'); return; }
   openReqModal(p, [{ key: 'form', label: 'the labs ticked on this consult', list: (opdSyncLabsSeq(), [...opdLabsSeq]) }], 'form', p.physician);
+}
+// OPD consult → iHOMIS: same line-by-line copier as the admission's Notes → iHOMIS.
+// History (CC, HPI, PMH, allergies) and the PE go in whole; vitals lead the PE; the diagnosis
+// has its own heading; the plan lines (labs, medicines, advice, follow-up) fit one box each.
+function opdIhomisLines(v, p) {
+  const hist = historyIhomisLines({ cc: v.cc, hpi: v.hpi,
+    pmh: [p.comorb, p.history].map(x => String(x || '').trim()).filter(Boolean).join('\n') });
+  if (String(p.allergies || '').trim()) hist.push(...textToIhomisLines('Allergies: ' + joinFieldLines(p.allergies), 'History', Infinity));
+  const vitals = [v.bp && 'BP ' + v.bp + ' mmHg', v.hr && 'HR ' + v.hr + ' bpm', v.rr && 'RR ' + v.rr + ' cpm',
+    v.temp && 'Temp ' + v.temp + ' °C', v.spo2 && 'SpO2 ' + v.spo2 + '%', v.weight && 'Weight ' + v.weight + ' kg',
+    v.height && 'Height ' + v.height + ' cm'].filter(Boolean).join(', ');
+  const pe = [vitals && 'Vital signs: ' + vitals, String(v.pe || '').trim()].filter(Boolean).join('\n');
+  const out = [...hist];
+  if (pe) out.push(...textToIhomisLines('PE: ' + pe, 'Physical Examination', Infinity));
+  if (String(v.labs || '').trim()) out.push(...textToIhomisLines('Lab results: ' + joinFieldLines(v.labs), 'Lab Results', Infinity));
+  const dx = joinFieldLines(v.dx);
+  if (dx) out.push(...textToIhomisLines(dx, 'Diagnosis'));
+  const plan = [v.labsOrdered && 'Diagnostics/Imaging: ' + v.labsOrdered,
+    String(v.meds || '').trim() && 'Therapeutics: ' + expandMeds(medLinesOf(v.meds).join('\n')),
+    String(v.plan || '').trim() && expandMeds(v.plan),
+    v.followUp && 'Follow up on ' + fmtDate(v.followUp) + '.'].filter(Boolean).join('\n');
+  if (plan) out.push(...textToIhomisLines(plan, 'Plan'));
+  return out;
+}
+function openIhomisFromOpd() {
+  const p = opdFormPatient();
+  if (!p.name) { showToast('⚠️ Enter the patient name first'); return; }
+  const v = {}; OPD_VISIT_FIELDS.forEach(k => { v[k] = opdVal(k); });
+  v.labsOrdered = currentLabsPending.join(', ');
+  const lines = opdIhomisLines(v, { comorb: opdVal('comorb'), history: opdVal('history'), allergies: opdVal('allergies') });
+  if (!lines.length) { showToast('⚠️ Nothing written on this consult yet'); return; }
+  showIhomisLines(lines, 'Notes → iHOMIS — ' + p.name);
 }
 async function saveOpd() {
   if (opdSaving) return;
