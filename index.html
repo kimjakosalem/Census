@@ -3231,6 +3231,7 @@ async function addCustomLabFromSearch() {
 }
 
 function renderLabsPendingList() {
+  if (labsPickerTarget === 'o') opdSyncLabsSeq();
   const el = labsField('labs-pending-list');
   if (!el) return;
   if (!currentLabsPending.length) { el.innerHTML = '<div style="font-size:12px;color:var(--text3);font-style:italic">No labs pending.</div>'; return; }
@@ -6537,10 +6538,25 @@ function renderReqItems() {
   set('req-print-lab', '🧪 Lab only', lab);
   set('req-print-img', '🩻 Imaging only', img);
 }
+// "Xray, right knee APL" is one exam: a bare modality word joins the views/body parts typed after it
+// ("Xray right knee APL"), so only real test lists ("CBC, Urinalysis") become separate tests.
+const REQ_MODALITY = /^(x-?ray|xr|radiograph|ultrasound|utz|uts|ct|ct-?scan|mri)$/i;
+function reqSplitTests(v) {
+  const out = []; let mod = '';
+  String(v || '').split(/,\s*/).map(x => x.trim()).filter(Boolean).forEach(n => {
+    if (REQ_MODALITY.test(n)) { mod = n; out.push(n); return; }
+    if (mod && !REQ_MODALITY.test(n) && ['Imaging', 'Other'].includes(labCategoryOf(n))) {
+      if (out[out.length - 1] === mod) out.pop();          // the bare "Xray" is folded into its exam
+      out.push(mod + ' ' + n); return;
+    }
+    mod = ''; out.push(n);
+  });
+  return out;
+}
 function reqAdd() {
   const el = document.getElementById('req-add');
   const v = el.value.trim(); if (!v) return;
-  v.split(/,\s*/).map(x => x.trim()).filter(Boolean).forEach(n => {
+  reqSplitTests(v).forEach(n => {
     if (!reqItems.some(it => it.name.toLowerCase() === n.toLowerCase())) reqItems.push({ name: n, cat: labCategoryOf(n), on: true });
   });
   el.value = '';
@@ -8582,7 +8598,8 @@ function opdFillVisit(v) {
   OPD_VISIT_FIELDS.forEach(k => { if (k !== 'by' && k !== 'labsOrdered') opdSet(k, v[k] || ''); });
   if (!v.date) opdSet('date', localDateStr(Date.now()));
   fillRxPhysicians(v.by || ordersBy({}, ''), 'o-by');
-  initLabsPicker('o', reqList(v.labsOrdered || ''));
+  opdLabsSeq = opdVisitLabs(v);
+  initLabsPicker('o', opdLabsSeq);
   updateMedsPreview('o-meds', 'o-meds-preview');
   const dxs = document.getElementById('dxsearch-o-dx'); if (dxs) dxs.value = '';
   renderDxPicker('o-dx');
@@ -8622,6 +8639,13 @@ function opdOpenVisit(vid) {
   renderOpdPast();
   document.getElementById('o-date').scrollIntoView({ block: 'center' });
 }
+// labs of a visit in the order they were picked (labsList); older visits only have the comma-joined text
+function opdVisitLabs(v) { return Array.isArray(v.labsList) ? v.labsList.filter(Boolean) : reqList(v.labsOrdered || ''); }
+// the OPD keeps labs in the order they were ticked or typed, not the picker's sorted order
+let opdLabsSeq = [];
+function opdSyncLabsSeq() {
+  opdLabsSeq = [...opdLabsSeq.filter(n => currentLabsPending.includes(n)), ...currentLabsPending.filter(n => !opdLabsSeq.includes(n))];
+}
 function opdNewVisit() { opdCur.vid = null; opdFillVisit({}); renderOpdPast(); }
 function renderOpdPast() {
   const box = document.getElementById('opd-past');
@@ -8637,8 +8661,18 @@ function renderOpdPast() {
     (!list.length ? '' : `<div class="opd-section-title">Past visits (${list.length})${opdCur.vid ? ' <button type="button" class="btn btn-outline btn-sm" style="float:right" onclick="opdNewVisit()">＋ New visit instead</button>' : ''}</div>` +
     list.map(v => {
       const vitals = [v.bp && 'BP ' + v.bp, v.hr && 'HR ' + v.hr, v.rr && 'RR ' + v.rr, v.temp && 'T ' + v.temp, v.spo2 && 'O₂ ' + v.spo2 + '%', v.weight && 'Wt ' + v.weight + ' kg'].filter(Boolean).join(', ');
-      const lines = [v.cc && 'S: ' + v.cc, vitals && 'O: ' + vitals, v.dx && 'A: ' + v.dx, v.meds && 'Rx: ' + medLinesOf(expandMeds(v.meds)).join('; '),
-        v.labsOrdered && 'Labs: ' + v.labsOrdered, v.plan && 'P: ' + v.plan, v.followUp && 'Follow-up: ' + fmtDate(v.followUp)].filter(Boolean);
+      // the whole SOAP note, each part as it was written (lines of a box joined with "; ")
+      const one = t => medLinesOf(t).join('; ');
+      const labsReq = opdVisitLabs(v);
+      const lines = [
+        (v.cc || v.hpi) && 'S: ' + [one(v.cc), one(v.hpi)].filter(Boolean).join(' — '),
+        (vitals || v.height || v.pe || v.labs) && 'O: ' + [vitals + (v.height ? (vitals ? ', ' : '') + 'Ht ' + v.height + ' cm' : ''), one(v.pe), v.labs && 'Labs brought: ' + one(v.labs)].filter(Boolean).join(' — '),
+        v.dx && 'A: ' + one(v.dx),
+        v.meds && 'P: Rx: ' + medLinesOf(expandMeds(v.meds)).join('; '),
+        labsReq.length && '    Labs/imaging: ' + labsReq.join(', '),
+        v.plan && '    Plan: ' + one(expandMeds(v.plan)),
+        v.followUp && '    Follow-up: ' + fmtDate(v.followUp)].filter(Boolean);
+      if (!v.meds && lines.length) { const i = lines.findIndex(l => l.startsWith('    ')); if (i >= 0) lines[i] = 'P: ' + lines[i].trim(); }
       return `<div class="opd-visit${v.id === opdCur.vid ? ' current' : ''}">
         <div class="opd-visit-head"><b>${esc(fmtDate(v.date))}${v.by ? ' · ' + esc(v.by) : ''}</b>
           <span style="display:flex;gap:6px">
@@ -8774,7 +8808,7 @@ function opdReprintRx(vid) {
 function openReqFromOpd() {
   const p = opdFormPatient();
   if (!p.name) { showToast('⚠️ Enter the patient name first'); return; }
-  openReqModal(p, [{ key: 'form', label: 'the labs ticked on this consult', list: [...currentLabsPending] }], 'form', p.physician);
+  openReqModal(p, [{ key: 'form', label: 'the labs ticked on this consult', list: (opdSyncLabsSeq(), [...opdLabsSeq]) }], 'form', p.physician);
 }
 // OPD consult → iHOMIS: same line-by-line copier as the admission's Notes → iHOMIS.
 // History (CC, HPI, PMH, allergies) and the PE go in whole; vitals lead the PE; the diagnosis
@@ -8824,7 +8858,9 @@ async function saveOpd() {
     OPD_VISIT_FIELDS.forEach(k => { visit[k] = opdVal(k); });
     visit.date = date;
     visit.meds = medLinesOf(visit.meds).join('\n');
-    visit.labsOrdered = currentLabsPending.join(', ');
+    opdSyncLabsSeq();
+    visit.labsList = [...opdLabsSeq];
+    visit.labsOrdered = opdLabsSeq.join(', ');
     visit.savedAt = now; visit.savedBy = currentDoctorName || '';
     if (isNewVisit) visit.createdAt = now;
     const visits = { ...opdCur.visits, [vid]: visit };
