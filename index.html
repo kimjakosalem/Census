@@ -5881,7 +5881,7 @@ function parseRxLine(rawLine, depth) {
     const lowAfter = after.toLowerCase();
     const form = rxRouteClass(lowAfter) === 'dpi' ? 'DPI' : rxExplicitForm(lowAfter) || (rxRouteClass(lowAfter) === 'oral' ? 'Tablet' : '');
     const note = 'Not in the drug list — check the name, tick to print as typed';
-    if (!name) return [rxItem({ on: false, label: line, note, src: rawLine, auto: false })];
+    if (!name) return [rxItem({ on: false, label: line, note, src: rawLine, auto: false, unknown: true })];
     const label = [name, dose.text.replace(/\s+/g, ''), RX_FORM_PRINT[form] || ''].filter(Boolean).join(' ');
     let sig = after.replace(/^[\s,;:.\-–]+/, '').trim();
     let calc = null;
@@ -5891,7 +5891,7 @@ function parseRxLine(rawLine, depth) {
       calc = { entry: { g: name, s: dose.text, f: form }, perDose: per, freq: rxFreq(lowAfter), days: rxDays(lowAfter),
                doseCount: rxDoseCount(lowAfter), prn: /\bprn\b/.test(lowAfter) && !rxDays(lowAfter) };
     }
-    return [rxItem({ on: false, label, sig, note, src: rawLine, calc, auto: !!calc })];
+    return [rxItem({ on: false, label, sig, note, src: rawLine, calc, auto: !!calc, unknown: true })];
   }
   const group = drugIndex().groups.get(hit.gen) || [];
   // ---- IV fluids: bottles for one day, plus anything added to the bottle ----
@@ -6472,6 +6472,9 @@ async function printRx() {
   const opts = { physician, license, ptr, date: document.getElementById('rx-date').value || localDateStr(Date.now()),
                  brand: document.getElementById('rx-brand').checked };
   openPrintWindow(buildRxSlipsHTML(rxPatient || {}, items, opts), `Rx — ${rxPatient?.name || ''}`, RX_PRINT_STYLE);
+  // a "⚠️ Not in the drug list" item that was ticked and printed goes into the drug list, as written on the slip
+  // ("Tetanus toxoid 0.5ml amp" + "Inject 0.5 ml IM" → Tetanus Toxoid · Ampule · 0.5 mL)
+  rxItems.filter(it => it.on && it.unknown && it.label.trim()).forEach(it => medAutoAddDrug(`${it.label.trim()} ${String(it.sig || '').trim()}`));
   await saveLicense(physician, license);
   await savePtr(physician, ptr);
 }
