@@ -692,7 +692,8 @@ if ('serviceWorker' in navigator) {
         </div>
         <div class="form-group full">
           <label>Full Name *</label>
-          <input type="text" id="f-name" placeholder="Last, First MI" oninput="autoSpaceCommas(this)" onblur="this.value = formatName(this.value)">
+          <input type="text" id="f-name" placeholder="Last, First MI" autocomplete="off" oninput="autoSpaceCommas(this); admitNameInput()" onblur="this.value = formatName(this.value)">
+          <div id="admit-matches" class="opd-matches" style="display:none"></div>
         </div>
         <div class="form-group">
           <label>Age</label>
@@ -7593,6 +7594,8 @@ function openEditModal(id) {
 }
 
 function clearForm() {
+  const am = document.getElementById('admit-matches'); if (am) am.style.display = 'none';
+  admitPicked = '';
   ['name','age','sex','date','ward','room','physician','admDx','cc','hpi','pmh','psh','occupation','familyHx','ros','pe','height','weight','diet','ivf','ss','dx','labsOrdered','labs','meds','plan','remarks',
    ...OB_FIELDS, ...NB_FIELDS].forEach(f => {
     const el = document.getElementById('f-'+f); if(el) el.value='';
@@ -8813,6 +8816,87 @@ async function saveOpd() {
   } finally {
     opdSaving = false; btn.disabled = false; btn.textContent = 'Save Consult';
   }
+}
+
+/* ---- Admit form: typing a new patient's name also finds their OPD record and past admissions ----
+   Tap one to fill in name, sex and age now, with their history added to Past Medical History.
+   OPD records are read once (cached 10 min) when the OPD view isn't open; the archive is the same cut-down
+   read the OPD uses (opdLoadAdmIndex). Only on a NEW admission — editing a chart never shows these. */
+let admitOpdIndex = null, admitOpdIndexAt = 0, admitOpdLoading = null, admitPicked = '';
+function admitLoadOpdIndex() {
+  if (admitOpdLoading) return admitOpdLoading;
+  if (admitOpdIndex && Date.now() - admitOpdIndexAt < OPD_ADM_TTL) return Promise.resolve(admitOpdIndex);
+  admitOpdLoading = db.ref('opdPatients').once('value').then(snap => {
+    admitOpdIndex = snap.val() || {}; admitOpdIndexAt = Date.now(); return admitOpdIndex;
+  }).catch(() => { admitOpdIndex = admitOpdIndex || {}; return admitOpdIndex; }).finally(() => { admitOpdLoading = null; });
+  return admitOpdLoading;
+}
+function admitOpdRecords() { return { ...(admitOpdIndex || {}), ...(opdLoaded ? opdPatients : {}) }; }
+function admitNameInput() {
+  const box = document.getElementById('admit-matches'); if (!box) return;
+  if (document.getElementById('edit-id').value) { box.style.display = 'none'; return; }
+  // a match was just used — don't offer it again until the name is changed
+  if (admitPicked && admitPicked === document.getElementById('f-name').value) { box.style.display = 'none'; return; }
+  admitPicked = '';
+  const q = opdNameTokens(document.getElementById('f-name').value);
+  if (!q.length || q.join('').length < 3) { box.style.display = 'none'; return; }
+  if (!admitOpdIndex && !opdLoaded) admitLoadOpdIndex().then(() => admitNameInput());
+  if (!opdAdmIndex) opdLoadAdmIndex().then(() => admitNameInput());
+  const opd = Object.entries(admitOpdRecords()).map(([id, p]) => ({ ...p, id })).filter(p => p && p.name && opdNameHit(q, p.name))
+    .sort((a, b) => (b.lastVisitAt || 0) - (a.lastVisitAt || 0)).slice(0, 5);
+  const ward = Object.entries(patients || {}).filter(([, p]) => p && p.name && opdNameHit(q, p.name)).slice(0, 3);
+  const adm = (opdAdmIndex || []).filter(a => !patients?.[a.id] && opdNameHit(q, a.name))
+    .sort((a, b) => (b.dischargedAt || 0) - (a.dischargedAt || 0)).slice(0, 5);
+  if (!opd.length && !adm.length && !ward.length) { box.style.display = 'none'; return; }
+  const head = t => `<div style="font-size:11px;color:var(--text3);padding:2px 8px">${t}</div>`;
+  box.innerHTML =
+    (ward.length ? head('Already on the census:') + ward.map(([id, p]) =>
+      `<div class="opd-match" style="cursor:default"><span>🛏️ <b>${esc(p.name)}</b> <small>${esc([wardMap[p.ward]?.label || p.ward, p.room].filter(Boolean).join(' / '))}</small></span><small>since ${esc(fmtDate(p.date))}</small></div>`).join('') : '') +
+    (opd.length ? head('Seen at OPD? Tap to fill in from their OPD record:') + opd.map(p =>
+      `<div class="opd-match" onclick="admitUseOpd('${esc(p.id)}')"><span>🏥 <b>${esc(p.name)}</b> <small>${esc([[opdAgeText(p), p.sex ? p.sex[0] : ''].filter(Boolean).join(' '), p.lastDx].filter(Boolean).join(' · '))}</small></span>
+        <small>${p.lastVisit ? 'OPD ' + esc(fmtDate(p.lastVisit)) + (p.visitCount > 1 ? ` · ${p.visitCount} visits` : '') : ''}</small></div>`).join('') : '') +
+    (adm.length ? head('Admitted before? Tap to fill in from that admission:') + adm.map(a =>
+      `<div class="opd-match" onclick="admitUseArchive('${esc(a.id)}')"><span>🗄️ <b>${esc(a.name)}</b> <small>${esc([[a.age !== '' ? a.age + ' ' + ageUnitLabel(a) : '', a.sex ? a.sex[0] : ''].filter(Boolean).join(' '), a.dx].filter(Boolean).join(' · '))}</small></span>
+        <small>${esc(opdAdmWhen(a))}</small></div>`).join('') : '');
+  box.style.display = '';
+}
+function admitSetField(id, v) { const el = document.getElementById(id); if (!el) return; el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }
+function admitAddPmh(lines) {
+  const el = document.getElementById('f-pmh'); if (!el) return;
+  const add = lines.filter(l => l && !el.value.includes(l));
+  if (add.length) admitSetField('f-pmh', [el.value.trim(), ...add].filter(Boolean).join('\n'));
+}
+function admitFillWho(name, sex, age, unit) {
+  admitPicked = formatName(name);
+  admitSetField('f-name', admitPicked);
+  if (sex) admitSetField('f-sex', sex);
+  if (age !== '' && age != null) { admitSetField('f-age', String(age)); document.getElementById('f-age-unit').value = unit === 'mo' ? 'mo' : 'yrs'; }
+  document.getElementById('admit-matches').style.display = 'none';
+}
+async function admitUseOpd(pid) {
+  const p = admitOpdRecords()[pid]; if (!p) return;
+  const a = opdAgeOf(p);
+  admitFillWho(p.name, p.sex, a.age, a.ageUnit);
+  let last = null;
+  try { last = opdVisitList((await db.ref('opdVisits/' + pid).once('value')).val() || {})[0] || null; } catch (e) {}
+  admitAddPmh([p.comorb && 'Comorbidities: ' + p.comorb, p.allergies && 'Allergies: ' + p.allergies, p.history,
+    last && `Last OPD visit (${fmtDate(last.date)}): ${[last.dx, last.meds && 'Rx: ' + medLinesOf(expandMeds(last.meds)).join('; ')].filter(Boolean).join(' — ')}`]);
+  if (last?.weight && !document.getElementById('f-weight').value) admitSetField('f-weight', last.weight);
+  showToast('✓ Filled in from the OPD record — check the details');
+}
+function admitUseArchive(id) {
+  const a = (opdAdmIndex || []).find(x => x.id === id); if (!a) return;
+  let age = a.age, unit = a.ageUnit === 'mo' ? 'mo' : 'yrs';
+  if (age !== '' && !isNaN(+age) && a.date) {
+    const since = Math.max(0, Date.now() - opdDateTs(a.date));
+    age = +age;
+    if (unit === 'mo') { age += Math.floor(since / 2629800000); if (age >= 12) { age = Math.floor(age / 12); unit = 'yrs'; } }
+    else age += Math.floor(since / 31557600000);
+  }
+  admitFillWho(a.name, a.sex, age, unit);
+  admitAddPmh([`${opdAdmWhen(a)}: ${a.dx || '—'}`, a.pmh, a.homeMeds && 'Home meds: ' + medLinesOf(expandMeds(a.homeMeds)).join('; ')]);
+  if (a.psh && !document.getElementById('f-psh').value.trim()) admitSetField('f-psh', a.psh);
+  showToast('✓ Filled in from the earlier admission — check the details');
 }
 
 let toastTimer = null;
