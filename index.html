@@ -2244,10 +2244,12 @@ const MED_FORM_OF = { tab: 'Tablet', cap: 'Capsule', sachet: 'Sachet', DPI: 'DPI
 function medDrugStrKey(s) { return String(s || '').toLowerCase().replace(/\s+/g, '').replace(/gm\b/g, 'g'); }
 function medAutoAddDrug(line) {
   try {
-    const t = medStdOrder(rxOneUnit(expandMeds(String(line || '').replace(/^\s*—.*?:\s+/, '').replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '')
-      .replace(/^(?:therapeutics|meds?|medications?)\s*:\s*/i, '').replace(/^(?:start|give|add|resume|continue|cont\.?|then)\s+/i, ''))));
+    const raw = rxOneUnit(expandMeds(String(line || '').replace(/^\s*—.*?:\s+/, '').replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '')
+      .replace(/^(?:therapeutics|meds?|medications?)\s*:\s*/i, '').replace(/^(?:start|give|add|resume|continue|cont\.?|then)\s+/i, ''))).replace(/\s+/g, ' ').trim();
+    const t = medStdOrder(raw);
     if (/^(hold|discontinue|d\/c|dc|stop|omit|no more|shift|switch|change)\b/i.test(t)) return;
-    const m = medStdOralParts(t); if (!m) return;
+    const m = medStdOralParts(t);
+    if (!m) { if (!/^(hold|discontinue|d\/c|dc|stop|omit)\b/i.test(raw) && !medAutoAddOral(raw)) medAutoAddInj(raw); return; }
     let g = m[1].trim();
     const f = MED_FORM_OF[m[4] || m[7].replace(/s$/, '')], s = `${m[2]} ${m[3] === 'gm' ? 'g' : m[3]}`;
     if (!f || g.length < 4 || g.length > 60 || !/^[A-Za-z]/.test(g)) return;
@@ -2255,13 +2257,105 @@ function medAutoAddDrug(line) {
     const hit = findDrugIn(g);
     if (hit && hit.i === 0 && hit.key.length >= g.length - 1) g = hit.gen;
     if (allDrugs().some(d => d.g.toLowerCase() === g.toLowerCase() && medDrugStrKey(d.s) === medDrugStrKey(s) && FORM_CLASS[d.f] === FORM_CLASS[f])) return;
-    const d = { g, b: '', f, s, c: '', s2: false };
-    const key = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-    customDrugs[key] = d; drugIndexCache = null;
-    try { rxFillDrugList(); } catch (e) {}
-    db.ref('drugDb/' + key).set(d).catch(() => {});
-    showToast(`💊 Added ${g} ${s} ${f === 'DPI' ? f : f.toLowerCase()} to the drug list`, 2200);
+    medAddDrugNow({ g, b: '', f, s, c: '', s2: false }, `${g} ${s} ${f === 'DPI' ? f : f.toLowerCase()}`);
   } catch (e) { console.warn('medAutoAddDrug', e); }
+}
+function medAddDrugNow(d, label) {
+  const key = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  customDrugs[key] = d; drugIndexCache = null;
+  try { rxFillDrugList(); } catch (e) {}
+  db.ref('drugDb/' + key).set(d).catch(() => {});
+  // one toast for everything added on this Save, shown after the "✓ saved" toast so it isn't written over
+  medAutoAdded.push(label);
+  clearTimeout(medAutoAddedTimer);
+  medAutoAddedTimer = setTimeout(() => {
+    const list = medAutoAdded.splice(0);
+    if (list.length) showToast(`💊 Added ${list.join(', ')} to the drug list`, 3500);
+  }, 1500);
+}
+let medAutoAdded = [], medAutoAddedTimer = null;
+// an injection that isn't in the drug list yet ("Tetanus Toxoid 0.5 ml IM", "HTIG 250 IU IM", "Cefazolin 1 g vial IV q8h")
+// is added too: Tetanus Toxoid · Vial · 0.5 mL. Written as "name dose [amp/vial] … IM/IV/SC/ID" (or with amp/vial and no route).
+// A drug already listed as an injection is left alone — a dose ("Ceftriaxone 2 g IV") isn't a new vial size.
+const MED_INJ_FORM = { amp: 'Ampule', amps: 'Ampule', ampule: 'Ampule', ampules: 'Ampule', ampoule: 'Ampule', ampoules: 'Ampule',
+  vial: 'Vial', vials: 'Vial', pfs: 'Prefilled syringe', prefilled: 'Prefilled syringe' };
+function medInjParts(t) {
+  const m = String(t || '').match(/^(.+?)\s+(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)?)\s*(mg|mcg|g|gm|iu|units?|u|meq|ml|cc)(?![a-z])\s*(.*)$/i);
+  if (!m) return null;
+  const name = m[1].replace(/\s+(?:inj\.?|injection|injectable|vaccine)$/i, '').trim(), rest = m[4];
+  if (/\d/.test(name) || !/^[A-Za-z]/.test(name) || name.length < 3 || name.length > 60) return null;
+  const formW = (rest.match(/^\s*,?\s*\(?\s*(amps?|ampoules?|ampules?|vials?|pfs|prefilled)\b/i) || [])[1];
+  const route = /(^|[\s,(])(IM|IV|SC|SQ|ID|IVTT|IVP|subcut|subq|intradermal|intramuscular|intravenous)(?![a-z])/i.test(rest);
+  if (!formW && !route) return null;
+  // IV fluids and drips have their own lists: "PNSS 1L to run 8 hours", "Insulin drip 2 units/hr"
+  if (/\b(to run|run at|x\s*\d+\s*h|for \d+\s*h|gtts|cc\/h|ml\/h|units?\/h|\/hr|kvo|drip|infusion|incorporat|regulate)/i.test(t)) return null;
+  const u = m[3].toLowerCase(), unit = { gm: 'g', iu: 'IU', unit: 'IU', units: 'IU', u: 'IU', meq: 'mEq', ml: 'mL', cc: 'mL' }[u] || u;
+  return { g: medNewDrugName(name), s: `${m[2]} ${unit}`, f: formW ? MED_INJ_FORM[formW.toLowerCase()] : 'Vial' };
+}
+// other oral meds not in the drug list: a syrup / suspension / drops with its strength ("Cetirizine 5mg/5ml syrup, 2.5 ml PO OD",
+// "Lactulose syrup 3.3 g/5 mL 15 mL PO HS"), a nebule, or a tab / cap written without a count ("Celecoxib 200 mg cap BID x 7 days").
+// A plain "Name 500 mg PO TID" with no form word is taken as a tablet, unless the drug is already listed in any oral form.
+const MED_ORAL_FORM = { syrup: 'Syrup', syr: 'Syrup', susp: 'Suspension', suspension: 'Suspension', drops: 'Drops', gtts: 'Drops',
+  nebule: 'Nebule', nebules: 'Nebule', neb: 'Nebule', tab: 'Tablet', tabs: 'Tablet', tablet: 'Tablet', cap: 'Capsule', caps: 'Capsule',
+  capsule: 'Capsule', sachet: 'Sachet', sachets: 'Sachet' };
+// "tetanus toxoid" → "Tetanus Toxoid", "ZINC SULFATE" → "Zinc Sulfate"; short shorthand in capitals stays ("HTIG", "ATS")
+function medNewDrugName(name) {
+  const ws = name.split(' '), keepCaps = ws.length === 1 && name.length <= 5;
+  return ws.map(w => !keepCaps && /^[A-Z][A-Z\-]{2,}$/.test(w) ? w[0] + w.slice(1).toLowerCase() : w).join(' ')
+    .replace(/(^|[\s+\/-])([a-z])(?=[a-z]{2})/g, (x, a, c) => a + c.toUpperCase());
+}
+// strengths compared in one unit: "500 mcg/2 mL" = "0.5 mg/2 mL", "1 g" = "1000 mg"
+function medStrMgKey(s) {
+  return medDrugStrKey(s).replace(/(\d+(?:\.\d+)?)(mcg|g)(?![a-z])/g, (x, n, u) => +(parseFloat(n) * (u === 'g' ? 1000 : 0.001)).toFixed(6) + 'mg');
+}
+function medOralParts(t) {
+  const FW = 'syrup|syr|susp|suspension|drops|gtts|nebules?|neb|tabs?|tablet|caps?|capsule|sachets?';
+  const m = String(t || '').match(new RegExp(`^(.+?)\\s+(?:(${FW})\\.?\\s+)?(\\d+(?:\\.\\d+)?(?:\\/\\d+(?:\\.\\d+)?)?)\\s*(mg|mcg|g|gm|iu|units?|meq)?` +
+    `(?:\\s*\\/\\s*(\\d+(?:\\.\\d+)?)?\\s*(ml|cc))?(?![a-z0-9])\\s*,?\\s*(?:(${FW})\\b\\.?)?(.*)$`, 'i'));
+  if (!m) return null;
+  const name = m[1].replace(/\s+(?:oral|po)$/i, '').trim(), rest = m[8] || '';
+  if (/\d/.test(name) || !/^[A-Za-z]/.test(name) || name.length < 3 || name.length > 60) return null;
+  const fw = (m[2] || m[7] || '').toLowerCase();
+  let f = MED_ORAL_FORM[fw] || '';
+  const conc = !!m[6];
+  if (!f) {
+    // no form word: a liquid if it has a "/5 mL" strength and a PO route; a tablet for a plain mg PO dose
+    if (!/(^|[\s,(])(PO|orally|per orem)(?![a-z])/i.test(rest)) return null;
+    if (conc) f = 'Syrup';
+    else if (m[4] && /^(mg|mcg|g|gm)$/i.test(m[4]) && !m[3].includes('/') ) f = 'Tablet';
+    else return null;
+  }
+  const liquid = FORM_CLASS[f] === 'liquid';
+  // a liquid needs its concentration ("250 mg/5 mL", "250/5", "100 mg/mL"); "15 mL" alone is a dose, not a strength
+  if (liquid && !conc && !(m[3].includes('/') && !m[4])) return null;
+  if (!liquid && f !== 'Nebule' && !m[4]) return null;
+  const U = { gm: 'g', iu: 'IU', unit: 'IU', units: 'IU', meq: 'mEq' };
+  const u = m[4] ? (U[m[4].toLowerCase()] || m[4].toLowerCase()) : (liquid || f === 'Nebule' ? 'mg' : '');
+  let s;
+  if (m[3].includes('/') && !m[4] && !conc && liquid) { const [a, b] = m[3].split('/'); s = `${a} mg/${b} mL`; }
+  else s = `${m[3]} ${u}` + (conc ? `/${m[5] && m[5] !== '1' ? m[5] + ' ' : ''}mL` : '');
+  return { g: medNewDrugName(name), s: s.trim(), f, guessed: !fw };
+}
+function medAutoAddOral(t) {
+  const p = medOralParts(t); if (!p) return false;
+  let g = p.g;
+  const hit = findDrugIn(g);
+  if (hit && hit.i === 0 && hit.key.length >= g.length - 1) g = hit.gen;
+  const same = allDrugs().filter(d => d.g.toLowerCase() === g.toLowerCase());
+  const cls = FORM_CLASS[p.f];
+  if (p.guessed && same.some(d => ['oral', 'liquid', 'dpi'].includes(FORM_CLASS[d.f]))) return true;
+  if (same.some(d => FORM_CLASS[d.f] === cls && medStrMgKey(d.s) === medStrMgKey(p.s))) return true;
+  medAddDrugNow({ g, b: '', f: p.f, s: p.s, c: '', s2: false }, `${g} ${p.s} ${RX_FORM_PRINT[p.f]}`);
+  return true;
+}
+function medAutoAddInj(t) {
+  const p = medInjParts(t); if (!p) return;
+  let g = p.g;
+  const hit = findDrugIn(g);
+  if (hit && hit.i === 0 && hit.key.length >= g.length - 1) g = hit.gen;
+  const same = allDrugs().filter(d => d.g.toLowerCase() === g.toLowerCase());
+  if (same.some(d => FORM_CLASS[d.f] === 'inj' || FORM_CLASS[d.f] === 'fluid')) return;
+  medAddDrugNow({ g, b: '', f: p.f, s: p.s, c: '', s2: false }, `${g} ${p.s} ${RX_FORM_PRINT[p.f]}`);
 }
 function medHideOrder(key, t, ped) {
   medOrdersDb[key] = { ...(medOrdersDb[key] || {}), t, ped: !!ped, hidden: true };
@@ -2363,11 +2457,13 @@ function medStdWord(w) {
   else if (/^q\.?\d+(?:-\d+)?\s*\.?(?:h|hr|hrs|°)\.?$/.test(low)) out = 'q' + low.match(/\d+(?:-\d+)?/)[0] + 'h';
   else if (MED_STD_UP.has(low)) out = core.toUpperCase();
   else if (MED_STD_FORM[low]) out = MED_STD_FORM[low];
-  else if (/^\d+(?:\.\d+)?(?:mg|mcg|g|gm|ml|cc|iu|meq)(?:\/\d*(?:\.\d+)?(?:mg|mcg|g|ml|cc)?)?$/.test(low)) out = low.replace(/ml\b/g, 'mL');
-  else if (/^(mg|mcg|g|gm|iu|meq)$/.test(low)) out = low;
+  else if (/^\d+(?:\.\d+)?(?:mg|mcg|g|gm|ml|cc|iu|meq)(?:\/\d*(?:\.\d+)?(?:mg|mcg|g|ml|cc)?)?$/.test(low)) out = low.replace(/ml\b/g, 'mL').replace(/iu\b/, 'IU');
+  else if (low === 'iu') out = 'IU';
+  else if (/^(mg|mcg|g|gm|meq)$/.test(low)) out = low;
   else if (low === 'ml') out = 'mL';
   // an ALL-CAPS word that isn't shorthand ("FEBUXOSTAT") → "Febuxostat"
-  else if (core.length >= 4 && /^[A-Z][A-Z\-]+$/.test(core)) out = core[0] + core.slice(1).toLowerCase().replace(/-([a-z])/g, (x, c) => '-' + c.toUpperCase());
+  // (a drug list name kept in capitals, like "HTIG", stays as it is)
+  else if (core.length >= 4 && /^[A-Z][A-Z\-]+$/.test(core) && !drugIndex().groups.has(core)) out = core[0] + core.slice(1).toLowerCase().replace(/-([a-z])/g, (x, c) => '-' + c.toUpperCase());
   return m[1] + out + m[3];
 }
 // "Name 40 mg [tab][,] 1 tab …" → [, name, strength number(s), unit, form?, , count, count unit, the rest]
@@ -5785,7 +5881,7 @@ function parseRxLine(rawLine, depth) {
     const lowAfter = after.toLowerCase();
     const form = rxRouteClass(lowAfter) === 'dpi' ? 'DPI' : rxExplicitForm(lowAfter) || (rxRouteClass(lowAfter) === 'oral' ? 'Tablet' : '');
     const note = 'Not in the drug list — check the name, tick to print as typed';
-    if (!name) return [rxItem({ on: false, label: line, note, src: rawLine, auto: false })];
+    if (!name) return [rxItem({ on: false, label: line, note, src: rawLine, auto: false, unknown: true })];
     const label = [name, dose.text.replace(/\s+/g, ''), RX_FORM_PRINT[form] || ''].filter(Boolean).join(' ');
     let sig = after.replace(/^[\s,;:.\-–]+/, '').trim();
     let calc = null;
@@ -5795,7 +5891,7 @@ function parseRxLine(rawLine, depth) {
       calc = { entry: { g: name, s: dose.text, f: form }, perDose: per, freq: rxFreq(lowAfter), days: rxDays(lowAfter),
                doseCount: rxDoseCount(lowAfter), prn: /\bprn\b/.test(lowAfter) && !rxDays(lowAfter) };
     }
-    return [rxItem({ on: false, label, sig, note, src: rawLine, calc, auto: !!calc })];
+    return [rxItem({ on: false, label, sig, note, src: rawLine, calc, auto: !!calc, unknown: true })];
   }
   const group = drugIndex().groups.get(hit.gen) || [];
   // ---- IV fluids: bottles for one day, plus anything added to the bottle ----
@@ -6376,6 +6472,9 @@ async function printRx() {
   const opts = { physician, license, ptr, date: document.getElementById('rx-date').value || localDateStr(Date.now()),
                  brand: document.getElementById('rx-brand').checked };
   openPrintWindow(buildRxSlipsHTML(rxPatient || {}, items, opts), `Rx — ${rxPatient?.name || ''}`, RX_PRINT_STYLE);
+  // a "⚠️ Not in the drug list" item that was ticked and printed goes into the drug list, as written on the slip
+  // ("Tetanus toxoid 0.5ml amp" + "Inject 0.5 ml IM" → Tetanus Toxoid · Ampule · 0.5 mL)
+  rxItems.filter(it => it.on && it.unknown && it.label.trim()).forEach(it => medAutoAddDrug(`${it.label.trim()} ${String(it.sig || '').trim()}`));
   await saveLicense(physician, license);
   await savePtr(physician, ptr);
 }
