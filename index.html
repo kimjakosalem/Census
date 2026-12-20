@@ -3420,7 +3420,7 @@ async function addCustomDx(fieldId) {
 let discharged = {}, showingDischarged = false, showingRounds = false, archiveLoaded = false;
 // OPD view state (see OPD CONSULTATIONS)
 let opdPatients = {}, opdLoaded = false, showingOpd = false, opdAllResults = null, opdLoadError = '';
-let opdCur = { pid: null, vid: null, visits: {} }, opdSaving = false;
+let opdCur = { pid: null, vid: null, visits: {}, admLinks: {} }, opdSaving = false;
 let archiveSearchActive = false, archiveSearchResults = null, archiveSearchTotal = 0;
 
 /* ===== FIREBASE — HARDCODED CONFIG ===== */
@@ -8590,8 +8590,8 @@ function opdVisitList(visits) {
 }
 // open the form: no pid = a new patient; pid = a new visit for them; vid ('last' = their latest) = that visit
 async function openOpdModal(pid, vid) {
-  opdCur = { pid: pid || null, vid: null, visits: {} };
   const p = pid ? (opdPatients[pid] || opdAllResults?.find(x => x.id === pid) || {}) : {};
+  opdCur = { pid: pid || null, vid: null, visits: {}, admLinks: { ...(p.admLinks || {}) } };
   opdFillPerson(p);
   opdFillVisit({});
   document.getElementById('opd-matches').style.display = 'none';
@@ -8600,6 +8600,7 @@ async function openOpdModal(pid, vid) {
   document.getElementById('opd-modal').classList.add('open');
   scrollModalTop('opd-modal');
   if (pid) {
+    opdLoadAdmIndex().then(() => { if (opdCur.pid === pid) renderOpdPast(); });
     await opdLoadVisits(pid);
     if (vid) opdOpenVisit(vid === 'last' ? opdVisitList(opdCur.visits)[0]?.id : vid);
   } else setTimeout(() => document.getElementById('o-name')?.focus(), 50);
@@ -8623,9 +8624,13 @@ function renderOpdPast() {
   const list = opdVisitList(opdCur.visits);
   document.getElementById('opd-repeat-btn').style.display = list.some(v => v.id !== opdCur.vid && (v.meds || '').trim()) ? '' : 'none';
   document.getElementById('opd-visit-title').textContent = opdCur.vid ? 'Visit of ' + fmtDate(opdCur.visits[opdCur.vid]?.date) + ' (editing)' : 'This visit';
-  if (!list.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  const adms = opdLinkedAdmissions();
+  if (!list.length && !adms.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
   box.style.display = '';
-  box.innerHTML = `<div class="opd-section-title">Past visits (${list.length})${opdCur.vid ? ' <button type="button" class="btn btn-outline btn-sm" style="float:right" onclick="opdNewVisit()">＋ New visit instead</button>' : ''}</div>` +
+  box.innerHTML = (adms.length ? `<div class="opd-section-title">Admissions (${adms.length})</div>` + adms.map(a => `<div class="opd-visit opd-adm">
+      <div class="opd-visit-head"><b>${a.onWard ? '🛏️' : '🗄️'} ${esc(opdAdmWhen(a))}</b>${a.physician ? `<small style="color:var(--text3)">${esc(a.physician)}</small>` : ''}</div>
+      <div class="opd-visit-body">${esc([a.dx && 'Dx: ' + a.dx, a.homeMeds && 'Home meds: ' + medLinesOf(expandMeds(a.homeMeds)).join('; ')].filter(Boolean).join('\n'))}</div></div>`).join('') : '') +
+    (!list.length ? '' : `<div class="opd-section-title">Past visits (${list.length})${opdCur.vid ? ' <button type="button" class="btn btn-outline btn-sm" style="float:right" onclick="opdNewVisit()">＋ New visit instead</button>' : ''}</div>` +
     list.map(v => {
       const vitals = [v.bp && 'BP ' + v.bp, v.hr && 'HR ' + v.hr, v.rr && 'RR ' + v.rr, v.temp && 'T ' + v.temp, v.spo2 && 'O₂ ' + v.spo2 + '%', v.weight && 'Wt ' + v.weight + ' kg'].filter(Boolean).join(', ');
       const lines = [v.cc && 'S: ' + v.cc, vitals && 'O: ' + vitals, v.dx && 'A: ' + v.dx, v.meds && 'Rx: ' + medLinesOf(expandMeds(v.meds)).join('; '),
@@ -8637,7 +8642,7 @@ function renderOpdPast() {
             ${(v.meds || '').trim() ? `<button type="button" class="btn btn-outline btn-sm" onclick="opdReprintRx('${esc(v.id)}')" title="Print this visit's prescription again">℞</button>` : ''}
           </span></div>
         ${lines.length ? `<div class="opd-visit-body">${esc(lines.join('\n'))}</div>` : ''}</div>`;
-    }).join('');
+    }).join(''));
 }
 
 /* ---- returning patients: as a new patient's name is typed, offer the OPD records that match ---- */
@@ -8648,17 +8653,84 @@ function opdNameInput() {
   const q = opdNameTokens(document.getElementById('o-name').value);
   if (!q.length || q.join('').length < 3) { box.style.display = 'none'; return; }
   const hits = Object.entries(opdPatients).map(([id, p]) => ({ ...p, id }))
-    .filter(p => { const n = opdNameTokens(p.name); return q.every(t => n.some(w => w.startsWith(t))); })
+    .filter(p => opdNameHit(q, p.name))
     .sort((a, b) => (b.lastVisitAt || 0) - (a.lastVisitAt || 0)).slice(0, 6);
-  if (!hits.length) { box.style.display = 'none'; return; }
-  box.innerHTML = '<div style="font-size:11px;color:var(--text3);padding:2px 8px">Seen before? Tap to use their record:</div>' + hits.map(p =>
+  // past admissions too (ward now + archive) — but not someone who already has an OPD record (theirs shows inside it)
+  if (!opdAdmIndex) opdLoadAdmIndex().then(() => { if (!opdCur.pid) opdNameInput(); });
+  const admHits = opdAdmissions().filter(a => opdNameHit(q, a.name) && !hits.some(h => opdSameName(h.name, a.name)))
+    .sort((a, b) => (b.onWard - a.onWard) || (b.dischargedAt || 0) - (a.dischargedAt || 0)).slice(0, 5);
+  if (!hits.length && !admHits.length) { box.style.display = 'none'; return; }
+  const head = t => `<div style="font-size:11px;color:var(--text3);padding:2px 8px">${t}</div>`;
+  box.innerHTML = (hits.length ? head('Seen at OPD before? Tap to use their record:') + hits.map(p =>
     `<div class="opd-match" onclick="opdUseRecord('${esc(p.id)}')"><span><b>${esc(p.name)}</b> <small>${esc([[opdAgeText(p), p.sex ? p.sex[0] : ''].filter(Boolean).join(' '), p.address].filter(Boolean).join(' · '))}</small></span>
-      <small>${p.lastVisit ? 'last seen ' + esc(fmtDate(p.lastVisit)) : ''}</small></div>`).join('');
+      <small>${p.lastVisit ? 'last seen ' + esc(fmtDate(p.lastVisit)) : ''}</small></div>`).join('') : '') +
+    (admHits.length ? head('Admitted before? Tap to fill in from the admission:') + admHits.map(a =>
+    `<div class="opd-match" onclick="opdUseAdmission('${esc(opdAdmKey(a))}')"><span>${a.onWard ? '🛏️' : '🗄️'} <b>${esc(a.name)}</b> <small>${esc([[a.age !== '' ? a.age + ' ' + ageUnitLabel(a) : '', a.sex ? a.sex[0] : ''].filter(Boolean).join(' '), a.dx].filter(Boolean).join(' · '))}</small></span>
+      <small>${esc(opdAdmWhen(a))}</small></div>`).join('') : '');
   box.style.display = '';
+}
+/* ---- past admissions for the OPD: patients on the ward now + the discharged archive ----
+   The archive is read once (not a live listener) the first time an OPD name is typed, cut down to the few
+   fields the OPD needs, and kept for 10 minutes. A person's OPD record remembers which admissions are theirs
+   (admLinks); admissions under the same name are shown with their OPD record too. */
+const OPD_ADM_TTL = 10 * 60000;
+let opdAdmIndex = null, opdAdmIndexAt = 0, opdAdmLoading = null;
+function opdAdmSlim(id, p, onWard) {
+  return { id, onWard, name: p.name, sex: p.sex || '', age: p.age ?? '', ageUnit: p.ageUnit || '', date: p.date || '',
+    dischargedAt: p.dischargedAt || 0, dx: p.finalDx || p.dx || p.admDx || '', pmh: p.pmh || '', psh: p.psh || '',
+    homeMeds: p.homeMeds || '', physician: p.physician || '' };
+}
+function opdLoadAdmIndex() {
+  if (opdAdmLoading) return opdAdmLoading;
+  if (opdAdmIndex && Date.now() - opdAdmIndexAt < OPD_ADM_TTL) return Promise.resolve(opdAdmIndex);
+  opdAdmLoading = db.ref('discharged').once('value').then(snap => {
+    opdAdmIndex = Object.entries(snap.val() || {}).filter(([, p]) => p && p.name).map(([id, p]) => opdAdmSlim(id, p, false));
+    opdAdmIndexAt = Date.now();
+    return opdAdmIndex;
+  }).catch(() => { opdAdmIndex = opdAdmIndex || []; return opdAdmIndex; }).finally(() => { opdAdmLoading = null; });
+  return opdAdmLoading;
+}
+function opdAdmissions() {
+  const ward = Object.entries(patients || {}).filter(([, p]) => p && p.name).map(([id, p]) => opdAdmSlim(id, p, true));
+  return [...ward, ...(opdAdmIndex || []).filter(a => !patients?.[a.id])];
+}
+function opdAdmKey(a) { return (a.onWard ? 'w:' : 'a:') + a.id; }
+function opdNameHit(q, name) { const n = opdNameTokens(name); return q.every(t => n.some(w => w.startsWith(t))); }
+function opdSameName(a, b) { const x = opdNameTokens(a).sort().join(' '); return !!x && x === opdNameTokens(b).sort().join(' '); }
+function opdAdmWhen(a) {
+  if (a.onWard) return 'On the ward now, since ' + fmtDate(a.date);
+  return 'Admitted ' + fmtDate(a.date) + (a.dischargedAt ? ' – ' + fmtDate(localDateStr(a.dischargedAt)) : '');
+}
+// the admissions shown with an OPD record: the ones linked to it, and any under the same name
+function opdLinkedAdmissions() {
+  const name = opdVal('name');
+  return opdAdmissions().filter(a => opdCur.admLinks?.[a.id] || (name && opdSameName(a.name, name)))
+    .sort((a, b) => (b.onWard - a.onWard) || (b.dischargedAt || 0) - (a.dischargedAt || 0));
+}
+function opdUseAdmission(key) {
+  const a = opdAdmissions().find(x => opdAdmKey(x) === key); if (!a) return;
+  opdSet('name', a.name);
+  if (a.sex) opdSet('sex', a.sex);
+  // age now = age on admission + the time since (no birthdate on the ward chart)
+  if (!opdVal('dob') && a.age !== '' && !isNaN(+a.age)) {
+    const since = a.date ? Math.max(0, Date.now() - opdDateTs(a.date)) : 0;
+    let age = +a.age, unit = a.ageUnit === 'mo' ? 'mo' : 'yrs';
+    if (unit === 'mo') { age += Math.floor(since / 2629800000); if (age >= 12) { age = Math.floor(age / 12); unit = 'yrs'; } }
+    else age += Math.floor(since / 31557600000);
+    opdSet('age', String(age)); document.getElementById('o-age-unit').value = unit;
+  }
+  const hist = [`${a.onWard ? 'Admitted now' : 'Admitted'} (${opdAdmWhen(a).replace(/^Admitted |^On the ward now, /, '')}): ${a.dx || '—'}`,
+    a.pmh && 'PMH: ' + a.pmh, a.psh && 'PSH: ' + a.psh, a.homeMeds && 'Home meds: ' + medLinesOf(expandMeds(a.homeMeds)).join('; ')].filter(Boolean).join('\n');
+  const el = document.getElementById('o-history');
+  if (!el.value.includes(hist.split('\n')[0])) el.value = [el.value.trim(), hist].filter(Boolean).join('\n');
+  opdCur.admLinks = { ...(opdCur.admLinks || {}), [a.id]: true };
+  document.getElementById('opd-matches').style.display = 'none';
+  renderOpdPast();
+  showToast('✓ Filled in from the admission — check the details');
 }
 async function opdUseRecord(pid) {
   const p = opdPatients[pid]; if (!p) return;
-  opdCur.pid = pid; opdCur.vid = null;
+  opdCur.pid = pid; opdCur.vid = null; opdCur.admLinks = { ...(p.admLinks || {}) };
   opdFillPerson(p);
   document.getElementById('opd-matches').style.display = 'none';
   document.getElementById('opd-modal-title').textContent = '🏥 OPD — ' + p.name;
@@ -8729,10 +8801,11 @@ async function saveOpd() {
       [`opdPatients/${pid}/lastDx`]: latest.dx || '', [`opdPatients/${pid}/visitCount`]: Object.keys(visits).length,
       [`opdVisits/${pid}/${vid}`]: visit
     });
+    if (Object.keys(opdCur.admLinks || {}).length) upd[`opdPatients/${pid}/admLinks`] = opdCur.admLinks;
     if (isNewPt) { upd[`opdPatients/${pid}/createdAt`] = now; upd[`opdPatients/${pid}/createdBy`] = currentDoctorName || ''; }
     await db.ref().update(upd);
     medLearn('opd_' + pid, { ...opdFormPatient(), dx: visit.dx }, visit.meds);
-    opdCur = { pid, vid, visits };
+    opdCur = { pid, vid, visits, admLinks: opdCur.admLinks };
     closeOpdModal();
     showToast(isNewPt ? '✓ OPD patient and consult saved' : (isNewVisit ? '✓ Consult saved' : '✓ Visit updated'));
   } catch (e) {
