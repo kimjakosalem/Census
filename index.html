@@ -996,6 +996,7 @@ if ('serviceWorker' in navigator) {
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;background:rgba(79,126,248,.08);border:1px dashed rgba(79,126,248,.45);border-radius:8px">
             <button type="button" class="btn btn-outline btn-sm" id="std-orders-btn" onclick="fillStandardOrders()">⚡ Standard orders</button>
             <span id="std-orders-hint" style="font-size:12px;color:var(--text3)"></span>
+            <label id="std-oxy-row" style="display:none;align-items:center;gap:6px;font-size:13px;flex-basis:100%;cursor:pointer"><input type="checkbox" id="std-oxy" onchange="stdOxyChanged()"> Incorporate Oxytocin 20 units in the IVF</label>
           </div>
         </div>
         <div class="form-group">
@@ -4509,7 +4510,9 @@ const ORDER_SETS = {
   },
   postpartum: {
     label: 'postpartum',
-    diet: 'DAT, increase oral fluid intake', ivf: 'D5LR 1L + Oxytocin 20 units to run for 8 hours',
+    diet: 'DAT, increase oral fluid intake', ivf: 'D5LR 1L to run for 8 hours',
+    // the oxytocin drip is optional (high PPH risk / local protocol): the ⚡ row's tick box, off by default
+    ivfOxy: 'D5LR 1L + Oxytocin 20 units to run for 8 hours',
     labs: ['CBC', 'Blood Typing'],
     meds: 'Oxytocin 10 units IM now\nMefenamic acid 500 mg cap q6h PRN for pain\nFerrous sulfate + folic acid 1 tab OD\nCefuroxime 500 mg tab BID PO x 7 days',
     plan: 'Skin-to-skin contact with baby for 1 hour\nRooming-in; encourage breastfeeding\nPerineal care',
@@ -4922,11 +4925,20 @@ function updateStdOrdersBtn() {
   const row = document.getElementById('std-orders-row'); if (!row) return;
   row.style.display = (currentAdmitType === 'parturient' || currentAdmitType === 'newborn') ? '' : 'none';
   const k = stdOrdersKind();
+  document.getElementById('std-oxy-row').style.display = k && ORDER_SETS[k].ivfOxy ? 'flex' : 'none';
   document.getElementById('std-orders-btn').textContent = k ? `⚡ Fill standard ${ORDER_SETS[k].label} orders` : '⚡ Standard orders';
   const del = document.getElementById('f-obDelivery').value;
   document.getElementById('std-orders-hint').textContent = k ? 'fills Diet, IVF, Labs, Meds and Plan — edit anything that differs'
     : !del ? 'Pick the Delivery type above first (in labor or delivered)'
     : 'No standard set for this delivery type';
+}
+// the set's IVF line, with the oxytocin incorporation only when its tick box is ticked
+function stdIvfFor(set) { return set.ivfOxy && document.getElementById('std-oxy')?.checked ? set.ivfOxy : set.ivf; }
+// ticking/unticking after ⚡ swaps the IVF box between the two standard lines (never a hand-typed one)
+function stdOxyChanged() {
+  const k = stdOrdersKind(), set = ORDER_SETS[k]; if (!set?.ivfOxy) return;
+  const ivf = document.getElementById('f-ivf'), v = ivf.value.trim();
+  if (v === set.ivf || v === set.ivfOxy) ivf.value = stdIvfFor(set);
 }
 function fillStandardOrders() {
   const k = stdOrdersKind();
@@ -4937,7 +4949,7 @@ function fillStandardOrders() {
   // Diet / IVF hold the CURRENT order, so they're replaced. Meds / Plan: on a new admission they're
   // plain boxes and are replaced too; on Edit they're the dated chart log, so the set is ADDED as a
   // new dated entry instead of wiping earlier days. Fields the set leaves blank are never touched.
-  const boxes = [['f-diet', set.diet, 'Diet'], ['f-ivf', set.ivf, 'IVF']];
+  const boxes = [['f-diet', set.diet, 'Diet'], ['f-ivf', stdIvfFor(set), 'IVF']];
   if (!isEdit) boxes.push(['f-meds', set.meds, 'Medications'], ['f-plan', set.plan, 'Plan']);
   const clash = boxes.filter(([id, v]) => v && el(id).value.trim() && el(id).value.trim() !== v);
   if (clash.length && !confirm(`Replace what's already typed in ${clash.map(b => b[2]).join(', ')} with the standard ${set.label} orders?`)) return;
@@ -7296,6 +7308,7 @@ function openAdmitModal() {
   document.getElementById('modal-title').textContent = 'Admit New Patient';
   document.getElementById('edit-id').value = '';
   clearForm();
+  document.getElementById('std-oxy').checked = false;
   setAdmitType('general');
   document.getElementById('f-date').value = localDateStr(Date.now());
   document.getElementById('f-physician').value = currentDoctorName;
@@ -7323,6 +7336,7 @@ function openEditModal(id) {
   const p = patients[id]; if (!p) return;
   document.getElementById('modal-title').textContent = 'Edit — ' + (p.name||'');
   document.getElementById('edit-id').value = id;
+  document.getElementById('std-oxy').checked = false;
   if (id !== justAdmittedId) { justAdmittedId = null; admitDraftId = null; }
   document.getElementById('admit-draft-banner').style.display = 'none';
   setFormCancelLabel(id === justAdmittedId ? 'Close' : 'Cancel');
