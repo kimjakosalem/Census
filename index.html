@@ -6275,10 +6275,25 @@ function renderReqItems() {
   set('req-print-lab', '🧪 Lab only', lab);
   set('req-print-img', '🩻 Imaging only', img);
 }
+// "Xray, right knee APL" is one exam: a bare modality word joins the views/body parts typed after it
+// ("Xray right knee APL"), so only real test lists ("CBC, Urinalysis") become separate tests.
+const REQ_MODALITY = /^(x-?ray|xr|radiograph|ultrasound|utz|uts|ct|ct-?scan|mri)$/i;
+function reqSplitTests(v) {
+  const out = []; let mod = '';
+  String(v || '').split(/,\s*/).map(x => x.trim()).filter(Boolean).forEach(n => {
+    if (REQ_MODALITY.test(n)) { mod = n; out.push(n); return; }
+    if (mod && !REQ_MODALITY.test(n) && ['Imaging', 'Other'].includes(labCategoryOf(n))) {
+      if (out[out.length - 1] === mod) out.pop();          // the bare "Xray" is folded into its exam
+      out.push(mod + ' ' + n); return;
+    }
+    mod = ''; out.push(n);
+  });
+  return out;
+}
 function reqAdd() {
   const el = document.getElementById('req-add');
   const v = el.value.trim(); if (!v) return;
-  v.split(/,\s*/).map(x => x.trim()).filter(Boolean).forEach(n => {
+  reqSplitTests(v).forEach(n => {
     if (!reqItems.some(it => it.name.toLowerCase() === n.toLowerCase())) reqItems.push({ name: n, cat: labCategoryOf(n), on: true });
   });
   el.value = '';
