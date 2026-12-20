@@ -2260,11 +2260,13 @@ function medAutoAddDrug(line) {
     medAddDrugNow({ g, b: '', f, s, c: '', s2: false }, `${g} ${s} ${f === 'DPI' ? f : f.toLowerCase()}`);
   } catch (e) { console.warn('medAutoAddDrug', e); }
 }
+function medAutoAddLines(text) { try { medLinesOf(text).forEach(medAutoAddDrug); } catch (e) {} }
 function medAddDrugNow(d, label) {
   const key = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   customDrugs[key] = d; drugIndexCache = null;
   try { rxFillDrugList(); } catch (e) {}
-  db.ref('drugDb/' + key).set(d).catch(() => {});
+  db.ref('drugDb/' + key).set(d).catch(e => showToast(`⚠️ Could not add ${d.g} to the shared drug list` +
+    (/permission/i.test(e?.code || e?.message || '') ? ' — the database refused (permission denied)' : ''), 5000));
   // one toast for everything added on this Save, shown after the "✓ saved" toast so it isn't written over
   medAutoAdded.push(label);
   clearTimeout(medAutoAddedTimer);
@@ -6148,6 +6150,8 @@ function rxDefDays() { return Math.max(1, parseInt(document.getElementById('rx-d
 // sources (optional): [{ key, label, text }] — the orders the Rx can be read from, picked in the window
 let rxSources = [];
 function rxReadItems(text) {
+  // orders written for a drug that isn't in the list yet ("Tetanus toxoid 0.5 mL IM") go into it first, so they read as known
+  medAutoAddLines(text);
   rxItems = parseRxText(text);
   rxItems.forEach(it => { if (it.auto && it.calc) it.qty = rxQty(it.calc, rxDefDays()); });
 }
@@ -6275,6 +6279,7 @@ function rxAddFromSearch() {
   if (d) rxItems.push(rxItem({ label: drugLabel(d), qty: 1, s2: d.s2, on: !d.s2, calc: { entry: d, perDose: 1, freq: 'once' },
     note: d.s2 ? 'S2 drug — needs the yellow prescription; write it by hand' : '' }));
   else {
+    medAutoAddDrug(v);
     const parsed = parseRxLine(v);
     if (parsed.length) parsed.forEach(it => { it.on = !it.s2; if (it.auto && it.calc) it.qty = rxQty(it.calc, rxDefDays()); rxItems.push(it); });
     else rxItems.push(rxItem({ label: v, auto: false }));
@@ -8098,6 +8103,7 @@ function readDischargeForm() {
 // the discharge dialog closes to make way for them.
 async function stashDischargeForm(id) {
   const f = readDischargeForm();
+  medAutoAddLines(f.homeMeds);
   if (patients[id]) await updateLivePatient(id, { disposition: f.disposition, homeMeds: f.homeMeds, specialInstructions: f.specialInstructions });
 }
 async function dischargeOpenAbstract() { const id = dischargeId; await stashDischargeForm(id); closeDischargeModal(); openAbstractPrompt(id); }
@@ -8107,6 +8113,7 @@ async function confirmDischarge() {
   if (!dischargeId) return;
   const id = dischargeId;
   const f = readDischargeForm();
+  medAutoAddLines(f.homeMeds);
   closeDischargeModal();
   const p = patients[id];
   if (p) {
@@ -8285,6 +8292,7 @@ async function printAbstract() {
   closeAbstractPrompt();
 
   // Save so the next time this abstract is opened, the entered details are still there
+  medAutoAddLines(homeMeds);
   await updatePatientRef(ref, { finalDx, disposition, homeMeds, specialInstructions, absDischargeDate });
   await saveLicense(p.physician, lic);
   await saveLicense(HOSPITAL_CHIEF, chiefLic);
