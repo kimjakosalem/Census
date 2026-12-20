@@ -1286,6 +1286,10 @@ if ('serviceWorker' in navigator) {
         <button class="btn btn-outline" onclick="openDrugDbModal()" title="See, add or remove medicines in the drug list">📚 Drug list</button>
       </div>
       <datalist id="rx-drug-list"></datalist>
+      <div class="form-group" style="margin-top:10px">
+        <label>Advice / Follow-up <small style="color:var(--text3);font-weight:normal">— prints below the medicines; leave blank for none</small></label>
+        <textarea id="rx-advice" rows="3" placeholder="e.g. Drink plenty of fluids. Follow up on Dec 27, 2026."></textarea>
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeRxModal()">Close</button>
@@ -6183,6 +6187,7 @@ function openRxModal(patient, text, sourceLabel, sources, pick, doctor) {
   rxPhysicianChanged();
   rxFillDrugList();
   document.getElementById('rx-add').value = '';
+  document.getElementById('rx-advice').value = patient.rxAdvice || '';
   renderRxItems();
   document.getElementById('rx-modal').classList.add('open');
   scrollModalTop('rx-modal');
@@ -6430,6 +6435,9 @@ const RX_PRINT_STYLE = `
   .rx-doc-name{font-size:8.4pt;font-weight:bold}
   .rx-doc-lic{font-size:6.8pt;color:#333;margin-top:1pt;line-height:1.35}
   .rx-page{font-size:6.6pt;color:#666}
+  .rx-advice{font-size:8pt;margin-top:4pt;padding-top:3pt;border-top:.6pt dashed #888;line-height:1.35}
+  .rx-advice-head{font-weight:bold;font-size:7.8pt;margin-bottom:1pt}
+  .rx-advice-text{white-space:pre-line}
   @media print{@page{size:105mm 148mm;margin:6mm 4mm}}`;   /* = A6; some Chrome versions ignore the "A6" keyword */
 function rxDoctorName(n) {
   n = String(n || '').trim().replace(/^dr\.?\s+/i, '');
@@ -6439,6 +6447,16 @@ function buildRxSlipsHTML(p, items, opts) {
   const logoUrl = new URL('logo.png', location.href).href;
   const chunks = [];
   for (let i = 0; i < items.length; i += RX_PER_SLIP) chunks.push(items.slice(i, i + RX_PER_SLIP));
+  // advice / follow-up goes under the medicines of the last slip — or on a slip of its own when they wouldn't fit together
+  const advice = String(opts.advice || '').trim();
+  let adviceAt = -1;
+  if (advice) {
+    const advLines = advice.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 55)), 1);
+    const last = chunks[chunks.length - 1] || [];
+    const used = last.reduce((n, it) => n + 1 + (it.sig ? Math.ceil(it.sig.length / 60) : 0) + Math.ceil(it.label.length / 50), 0);
+    if (!chunks.length || used + advLines > 16) chunks.push([]);
+    adviceAt = chunks.length - 1;
+  }
   const age = p.admitType === 'newborn' && !(+p.age) ? 'Newborn' : (p.age !== undefined && p.age !== '' ? `${p.age} ${ageUnitLabel(p)}`.trim() : '');
   const ward = [wardMap[p.ward]?.label || p.ward, p.room].filter(Boolean).join(' / ');
   return chunks.map((list, ci) => `
@@ -6452,9 +6470,10 @@ function buildRxSlipsHTML(p, items, opts) {
         <div class="rx-pt-row"><div><span>Address:</span> ${p.address ? esc(p.address) : '<span class="rx-blank"></span>'}</div></div>
       </div>
       <div class="rx-symbol">℞</div>
-      <ol class="rx-list" start="${ci * RX_PER_SLIP + 1}">${list.map(it => `<li>
+      ${list.length ? `<ol class="rx-list" start="${ci * RX_PER_SLIP + 1}">${list.map(it => `<li>
         <div class="rx-drug"><span>${esc(it.label)}${opts.brand && it.calc?.entry?.b ? ` (${esc(it.calc.entry.b)})` : ''}</span><span class="rx-q">${it.qty !== '' && it.qty != null ? '#' + esc(it.qty) : ''}</span></div>
-        ${it.sig ? `<div class="rx-sigline-text">Sig: ${esc(it.sig)}</div>` : ''}</li>`).join('')}</ol>
+        ${it.sig ? `<div class="rx-sigline-text">Sig: ${esc(it.sig)}</div>` : ''}</li>`).join('')}</ol>` : ''}
+      ${ci === adviceAt ? `<div class="rx-advice"><div class="rx-advice-head">Advice / Follow-up:</div><div class="rx-advice-text">${esc(advice)}</div></div>` : ''}
       <div class="rx-foot">
         <div class="rx-page">${chunks.length > 1 ? `Page ${ci + 1} of ${chunks.length}` : ''}</div>
         <div class="rx-doc"><div class="rx-doc-line"></div>
@@ -6470,12 +6489,12 @@ async function printRx() {
     const sig = expandMeds(it.sig.trim());
     return { ...it, label: it.label.trim(), sig: plain && sig ? rxPlainSig(sig, it) : sig };
   });
-  if (!items.length) { showToast('⚠️ Tick at least one item to print'); return; }
+  if (!items.length && !document.getElementById('rx-advice').value.trim()) { showToast('⚠️ Tick at least one item to print'); return; }
   const physician = document.getElementById('rx-physician').value.trim();
   const license = document.getElementById('rx-license').value.trim();
   const ptr = document.getElementById('rx-ptr').value.trim();
   const opts = { physician, license, ptr, date: document.getElementById('rx-date').value || localDateStr(Date.now()),
-                 brand: document.getElementById('rx-brand').checked };
+                 brand: document.getElementById('rx-brand').checked, advice: document.getElementById('rx-advice').value };
   openPrintWindow(buildRxSlipsHTML(rxPatient || {}, items, opts), `Rx — ${rxPatient?.name || ''}`, RX_PRINT_STYLE);
   // a "⚠️ Not in the drug list" item that was ticked and printed goes into the drug list, as written on the slip
   // ("Tetanus toxoid 0.5ml amp" + "Inject 0.5 ml IM" → Tetanus Toxoid · Ampule · 0.5 mL)
@@ -8720,6 +8739,7 @@ function opdVisitList(visits) {
 async function openOpdModal(pid, vid) {
   const p = pid ? (opdPatients[pid] || opdAllResults?.find(x => x.id === pid) || {}) : {};
   opdCur = { pid: pid || null, vid: null, visits: {}, admLinks: { ...(p.admLinks || {}) } };
+  opdJustSaved = null; setOpdCancelLabel('Cancel');
   opdFillPerson(p);
   opdFillVisit({});
   document.getElementById('opd-matches').style.display = 'none';
@@ -8738,6 +8758,9 @@ async function opdLoadVisits(pid) {
   catch (e) { opdCur.visits = {}; showToast('⚠️ Could not load past visits — check your connection'); }
   if (opdCur.pid === pid) renderOpdPast();
 }
+// after a consult is saved the form stays open on it (like a new admission), so the button that leaves says Close
+let opdJustSaved = null;
+function setOpdCancelLabel(t) { const b = document.querySelector('#opd-modal .footer-cancel'); if (b) b.textContent = t; }
 function closeOpdModal() { document.getElementById('opd-modal').classList.remove('open'); }
 function opdOpenVisit(vid) {
   const v = vid && opdCur.visits[vid]; if (!v) return;
@@ -8753,7 +8776,7 @@ let opdLabsSeq = [];
 function opdSyncLabsSeq() {
   opdLabsSeq = [...opdLabsSeq.filter(n => currentLabsPending.includes(n)), ...currentLabsPending.filter(n => !opdLabsSeq.includes(n))];
 }
-function opdNewVisit() { opdCur.vid = null; opdFillVisit({}); renderOpdPast(); }
+function opdNewVisit() { opdCur.vid = null; setOpdCancelLabel('Cancel'); opdFillVisit({}); renderOpdPast(); }
 function renderOpdPast() {
   const box = document.getElementById('opd-past');
   const list = opdVisitList(opdCur.visits);
@@ -8784,7 +8807,7 @@ function renderOpdPast() {
         <div class="opd-visit-head"><b>${esc(fmtDate(v.date))}${v.by ? ' · ' + esc(v.by) : ''}</b>
           <span style="display:flex;gap:6px">
             <button type="button" class="btn btn-outline btn-sm" onclick="opdOpenVisit('${esc(v.id)}')">${v.id === opdCur.vid ? 'Editing' : '✏️ Open'}</button>
-            ${(v.meds || '').trim() ? `<button type="button" class="btn btn-outline btn-sm" onclick="opdReprintRx('${esc(v.id)}')" title="Print this visit's prescription again">℞</button>` : ''}
+            ${(v.meds || '').trim() || (v.plan || '').trim() || v.followUp ? `<button type="button" class="btn btn-outline btn-sm" onclick="opdReprintRx('${esc(v.id)}')" title="Print this visit's prescription again">℞</button>` : ''}
           </span></div>
         ${lines.length ? `<div class="opd-visit-body">${esc(lines.join('\n'))}</div>` : ''}</div>`;
     }).join(''));
@@ -8901,14 +8924,18 @@ function opdFormPatient() {
   return { name: formatName(opdVal('name')), sex: opdVal('sex'), age: opdVal('age'), ageUnit: document.getElementById('o-age-unit').value,
     weight: opdVal('weight'), height: opdVal('height'), address: opdVal('address'), dx: opdVal('dx'), ward: 'OPD', room: '', physician: opdVal('by') };
 }
+// what prints under the medicines on an OPD Rx: the Plan / Advice box, then the follow-up date
+function opdRxAdvice(plan, followUp) {
+  return [String(plan || '').trim() && expandMeds(String(plan).trim()), followUp && 'Follow up on ' + fmtDate(followUp) + '.'].filter(Boolean).join('\n');
+}
 function openRxFromOpd() {
-  const p = opdFormPatient();
+  const p = { ...opdFormPatient(), rxAdvice: opdRxAdvice(opdVal('plan'), opdVal('followUp')) };
   if (!p.name) { showToast('⚠️ Enter the patient name first'); return; }
   openRxModal(p, document.getElementById('o-meds').value, "From this consult's medicines", null, null, p.physician);
 }
 function opdReprintRx(vid) {
   const v = opdCur.visits[vid]; if (!v) return;
-  const p = { ...opdFormPatient(), weight: v.weight || '', dx: v.dx || '', physician: v.by || '' };
+  const p = { ...opdFormPatient(), weight: v.weight || '', dx: v.dx || '', physician: v.by || '', rxAdvice: opdRxAdvice(v.plan, v.followUp) };
   const a = opdAgeFromDob(opdVal('dob'), v.date); if (a) Object.assign(p, a);
   openRxModal(p, v.meds || '', 'From the visit of ' + fmtDate(v.date), null, null, v.by);
 }
@@ -8985,8 +9012,19 @@ async function saveOpd() {
     await db.ref().update(upd);
     medLearn('opd_' + pid, { ...opdFormPatient(), dx: visit.dx }, visit.meds);
     opdCur = { pid, vid, visits, admLinks: opdCur.admLinks };
-    closeOpdModal();
-    showToast(isNewPt ? '✓ OPD patient and consult saved' : (isNewVisit ? '✓ Consult saved' : '✓ Visit updated'));
+    // an earlier visit that was opened and edited: save and close. A new consult (or the one just saved, edited
+    // again): it's safe in Firebase now, and the form STAYS OPEN on it, so ℞ Rx, Lab/Imaging and Notes → iHOMIS
+    // are one tap away instead of finding the patient again.
+    if (!isNewVisit && opdJustSaved !== vid) {
+      closeOpdModal();
+      showToast('✓ Visit updated');
+      return;
+    }
+    opdJustSaved = vid;
+    setOpdCancelLabel('Close');
+    document.getElementById('opd-modal-title').textContent = '✓ Saved — ' + name;
+    renderOpdPast();
+    showToast((isNewPt ? '✓ OPD patient and consult saved' : (isNewVisit ? '✓ Consult saved' : '✓ Changes saved')) + ' — now ℞ Rx, Lab/Imaging, Notes → iHOMIS, then Close', 4000);
   } catch (e) {
     showToast('⚠️ Could not save the consult' + (/permission/i.test(e?.code || e?.message || '') ? ' — the database refused (permission denied)' : ' — check your connection'), 5000);
   } finally {
