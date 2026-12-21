@@ -4074,6 +4074,9 @@ const MGH_PO_STEP = {
   'Pantoprazole': 'Pantoprazole 40 mg tab, 1 tab PO OD',
   'Esomeprazole': 'Esomeprazole 40 mg tab, 1 tab PO OD',
   'Paracetamol': 'Paracetamol 500 mg tab, 1 tab PO q4h PRN for fever',
+  'Ketorolac': 'Mefenamic acid 500 mg cap, 1 cap PO q8h PRN for pain',
+  'Tramadol': 'Tramadol 50 mg cap, 1 cap PO q8h PRN for pain',
+  'Diclofenac': 'Diclofenac 50 mg tab, 1 tab PO BID PRN for pain',
   'Metoclopramide': 'Metoclopramide 10 mg tab, 1 tab PO TID PRN for vomiting',
   'Metronidazole': 'Metronidazole 500 mg tab, 1 tab PO TID',
   'Ciprofloxacin': 'Ciprofloxacin 500 mg tab, 1 tab PO BID',
@@ -4129,6 +4132,17 @@ const MGH_HOME_DAYS = {
   // others
   'betahistine': 7, 'tranexamic acid': 5, 'mupirocin': 7, 'zinc': 14, 'zinc sulfate': 14,
 };
+// patients sent home with pain medicines: a mother who has delivered, and after MVA (manual vacuum aspiration or
+// motor vehicle accident) — their PRN pain orders carry over
+function mghPainHome(p) {
+  if (p.admitType === 'parturient' && p.obDelivery && p.obDelivery !== OB_IN_LABOR) return true;
+  return /\bMVA\b|vacuum aspiration|motor ?vehic|vehicular/i.test([p.dx, p.admDx, p.obDelivery].filter(Boolean).join(' '));
+}
+function mghIsPainMed(gen) {
+  return MGH_PAIN_MEDS.has(gen.toLowerCase()) ||
+    (drugIndex().groups.get(gen) || []).some(e => /analgesic|nsaid/i.test(e.c || ''));
+}
+const MGH_PAIN_MEDS = new Set(['paracetamol', 'mefenamic acid', 'ibuprofen', 'naproxen', 'celecoxib', 'diclofenac', 'ketorolac', 'tramadol']);
 // a course medicine (antibiotic, antiviral, antifungal) rather than one taken for good
 function mghShortCourse(gen) {
   return !!(MGH_USUAL_DAYS[gen] || ABX_ALIAS[gen.toLowerCase()] ||
@@ -4228,15 +4242,16 @@ function mghCourseOf(p, gen) {
 }
 // → { lines: [...home medicine orders], left: [names of medicines not carried over] }
 function mghHomeMeds(p, roundText) {
-  const ctx = medPatientCtx(p), lines = [], left = [];
+  const ctx = medPatientCtx(p), lines = [], left = [], painHome = mghPainHome(p);
   let heplock = false;
   mghActiveMeds(p, roundText).forEach(({ gen, line, maint, home, since, typed }) => {
     if (typed) return;
     if (maint) { if (!lines.includes(line)) lines.push(line); return; }   // taken at home before, kept as written
     // a newborn's birth prophylaxis (Vitamin K, Erythromycin eye ointment, Hepatitis B vaccine, BCG) is given here, not at home
     if (ctx.nb && NB_PROPH_ITEMS.some(([, re]) => re.test(line))) return;
-    // as-needed hospital orders (Paracetamol PRN for fever) don't go home
-    if (/\bprn\b|\bas needed\b/i.test(line)) return;
+    // as-needed hospital orders (Paracetamol PRN for fever) don't go home, except pain medicines for a mother who
+    // has delivered and after MVA, who go home with them
+    if (/\bprn\b|\bas needed\b/i.test(line) && !(painHome && mghIsPainMed(gen))) return;
     const course = mghCourseOf(p, gen);
     if (course?.stop) return;
     let planned = course ? parseInt(course.days) || 0 : 0;
@@ -4268,7 +4283,7 @@ function mghHomeMeds(p, roundText) {
       }
       // the IV dose's "PRN for …" reason follows it by mouth
       const prn = line.match(/\bprn\b.*$/i);
-      if (prn && !/\bPRN\b/.test(out)) out += ' ' + prn[0];
+      if (prn) out = out.replace(/\s*\bPRN\b.*$/i, '') + ' ' + mghStripDays(prn[0]).replace(/^prn/i, 'PRN');
     }
     if (!out) { left.push(gen); return; }
     // no planned course in the tracker, and not a medicine taken before admission: how long to take it at home
