@@ -4132,11 +4132,11 @@ const MGH_HOME_DAYS = {
   // others
   'betahistine': 7, 'tranexamic acid': 5, 'mupirocin': 7, 'zinc': 14, 'zinc sulfate': 14,
 };
-// patients sent home with pain medicines: a mother who has delivered, and after MVA (manual vacuum aspiration or
-// motor vehicle accident) — their PRN pain orders carry over
+// patients sent home with pain medicines: a mother who has delivered, and a motor vehicle accident (MVA, vehicular
+// / motorcycle / road traffic accident) — their PRN pain orders carry over
 function mghPainHome(p) {
   if (p.admitType === 'parturient' && p.obDelivery && p.obDelivery !== OB_IN_LABOR) return true;
-  return /\bMVA\b|vacuum aspiration|motor ?vehic|vehicular/i.test([p.dx, p.admDx, p.obDelivery].filter(Boolean).join(' '));
+  return /\b(?:MVA|VA|MVC|RTA)\b|motor ?vehic|vehicular|motorcycle|road traffic|(?:vehicle|car|traffic) (?:accident|crash|collision)/i.test([p.dx, p.admDx, p.obDelivery].filter(Boolean).join(' '));
 }
 function mghIsPainMed(gen) {
   return MGH_PAIN_MEDS.has(gen.toLowerCase()) ||
