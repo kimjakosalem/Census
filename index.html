@@ -4130,6 +4130,11 @@ const MGH_HOME_DAYS = {
   // others
   'betahistine': 7, 'tranexamic acid': 5, 'mupirocin': 7, 'zinc': 14, 'zinc sulfate': 14,
 };
+// a course medicine (antibiotic, antiviral, antifungal) rather than one taken for good
+function mghShortCourse(gen) {
+  return !!(MGH_USUAL_DAYS[gen] || ABX_ALIAS[gen.toLowerCase()] ||
+    (drugIndex().groups.get(gen) || []).some(e => /antibiotic|antiviral|antifungal/i.test(e.c || '') && !/topical|ophthalmic/i.test(e.c || '')));
+}
 // "x 7 days" / "for 2 weeks" written in an order, taken out so the days still left can be written instead
 function mghStripDays(t) { return String(t).replace(/[\s,]*\b(?:x|for)\s*\d+\s*(?:days?|d|weeks?|wks?)(?![a-z])/i, '').trim(); }
 function mghPedOrder(step, wt) {
@@ -4191,7 +4196,7 @@ function mghActiveMeds(p, roundText) {
 // maintenance medicines written in the history ("HPN, maintained on Losartan 50mg OD and Amlodipine 5mg OD; DM on Metformin")
 function mghMaintenanceMeds(p) {
   const out = [], seen = new Set();
-  [p.pmh, p.hpi].forEach(txt => {
+  [p.pmh, p.hpi].forEach((txt, inHpi) => {
     const segs = [];
     String(txt || '').split(/[;\n]|,\s*|\s+and\s+|\s+\+\s+(?=[A-Za-z]{4})/i).forEach(seg => {
       seg = seg.trim(); if (!seg) return;
@@ -4203,7 +4208,11 @@ function mghMaintenanceMeds(p) {
       if (/\b(allerg\w*|stopped|discontinued|no longer|non-?complian\w*|not taking|ran out)\b/i.test(seg)) return;
       const t = expandMeds(seg), hit = findDrugIn(t);
       if (!hit || mghIsFluid(hit.gen)) return;
-      const key = hit.gen.toLowerCase(); if (seen.has(key)) return; seen.add(key);
+      const key = hit.gen.toLowerCase();
+      // an antibiotic / antiviral taken before admission was a course, not a maintenance medicine: it goes home
+      // only if it was ordered here. Likewise a symptom medicine the patient took before coming in (HPI).
+      if (mghShortCourse(hit.gen) || (inHpi && MGH_HOME_DAYS[key])) return;
+      if (seen.has(key)) return; seen.add(key);
       const rest = t.slice(hit.i);
       // no dose written: keep what was ("Salbutamol inhaler PRN"), written the drug list's way
       const line = rxAmount(rest) ? medStdOrder(rxOneUnit(rest))
