@@ -1266,7 +1266,7 @@ if ('serviceWorker' in navigator) {
           <input type="number" id="rx-days" min="1" value="3" oninput="rxRecalc()" title="Used when an order gives a frequency but no duration (e.g. q8h with no 'x 7 days')">
         </div>
         <div class="form-group" style="display:flex;align-items:flex-end">
-          <label class="nb-check" style="margin-bottom:8px"><input type="checkbox" id="rx-brand"> Print brand names in ( )</label>
+          <label class="nb-check" style="margin-bottom:8px"><input type="checkbox" id="rx-brand" onchange="rxBrandChanged()"> Print brand names in ( )</label>
           <label class="nb-check" style="margin:0 0 8px 8px" title="Spell out the sig on the printed Rx so the patient understands it: &quot;1 tab PO q4h PRN&quot; → &quot;Take 1 tablet by mouth every 4 hours as needed&quot;"><input type="checkbox" id="rx-plain" checked onchange="rxPlainChanged()"> Sig in plain words</label>
         </div>
       </div>
@@ -1313,7 +1313,7 @@ if ('serviceWorker' in navigator) {
         <div class="form-group"><label>Form</label><select id="dd-form">
           <option>Tablet</option><option>Capsule</option><option>Syrup</option><option>Suspension</option><option>Drops</option><option>Sachet</option>
           <option>Vial</option><option>Ampule</option><option>IV bottle</option><option>Prefilled syringe</option><option>IV fluid</option>
-          <option>Nebule</option><option>MDI</option><option value="DPI">DPI (inhaled capsule)</option><option value="DPI device">DPI (multi-dose device)</option><option>Eye ointment</option><option>Eye drops</option><option>Ointment</option><option>Cream</option>
+          <option>Nebule</option><option>MDI</option><option value="DPI">DPI (inhaled capsule)</option><option value="DPI device">DPI (multi-dose device)</option><option>Eye ointment</option><option>Eye drops</option><option>Ointment</option><option>Cream</option><option>Wound spray</option>
           <option>piece</option><option>pair</option><option>roll</option><option>bottle</option><option>box</option></select></div>
         <div class="form-group"><label>Strength</label><input type="text" id="dd-strength" placeholder="e.g. 1 g, 250 mg/5 mL"></div>
         <div class="form-group"><label>Category (optional)</label><input type="text" id="dd-category" placeholder="e.g. Antibiotic"></div>
@@ -5409,6 +5409,8 @@ const DRUG_DB_BASE = [
   ['Fluconazole', 'Diflucan', 'Capsule', '150 mg', 'Antifungal'],
   ['Acyclovir', 'Zovirax', 'Tablet', '400 mg', 'Antiviral'],
   ['Mupirocin', 'Bactroban', 'Ointment', '2%', 'Antibiotic (topical)'],
+  ['Chlorhexidine', 'Hyclens', 'Wound spray', '60 mL', 'Antiseptic (topical)'],
+  ['Chlorhexidine', 'Hyclens', 'Wound spray', '120 mL', 'Antiseptic (topical)'],
   // ---- inpatient: antibiotics ----
   ['Ceftriaxone', 'Rocephin', 'Vial', '1 g', 'Antibiotic'],
   ['Cefuroxime', 'Zinacef', 'Vial', '750 mg', 'Antibiotic'],
@@ -5597,13 +5599,13 @@ function drugIndex() {
 const FORM_CLASS = { 'Vial': 'inj', 'Ampule': 'inj', 'IV bottle': 'inj', 'Prefilled syringe': 'inj',
   'Tablet': 'oral', 'Capsule': 'oral', 'Sachet': 'oral', 'Syrup': 'liquid', 'Suspension': 'liquid', 'Drops': 'liquid',
   'Nebule': 'neb', 'MDI': 'inhal', 'DPI': 'dpi', 'DPI device': 'inhal', 'Eye ointment': 'topical', 'Ointment': 'topical', 'Cream': 'topical', 'Eye drops': 'topical',
-  'IV fluid': 'fluid' };
+  'Wound spray': 'topical', 'IV fluid': 'fluid' };
 const RX_FORMS = Object.keys(FORM_CLASS).concat(['piece', 'pair', 'roll', 'bottle', 'box']);
 // dispensed as one bottle / tube / inhaler — no tablet-style count
 const RX_ONE_CONTAINER = new Set(['liquid', 'inhal', 'topical']);
 const RX_FORM_PRINT = { 'Vial': 'vial', 'Ampule': 'amp', 'IV bottle': 'IV bottle', 'Prefilled syringe': 'prefilled syringe',
   'Tablet': 'tab', 'Capsule': 'cap', 'Sachet': 'sachet', 'Syrup': 'syrup', 'Suspension': 'suspension', 'Drops': 'drops',
-  'Nebule': 'nebule', 'MDI': 'inhaler (MDI)', 'DPI': 'DPI', 'DPI device': 'DPI', 'Eye ointment': 'eye ointment', 'Ointment': 'ointment', 'Cream': 'cream', 'Eye drops': 'eye drops' };
+  'Nebule': 'nebule', 'MDI': 'inhaler (MDI)', 'DPI': 'DPI', 'DPI device': 'DPI', 'Eye ointment': 'eye ointment', 'Ointment': 'ointment', 'Cream': 'cream', 'Eye drops': 'eye drops', 'Wound spray': 'wound spray' };
 function drugLabel(d) { return [d.g, d.s, RX_FORM_PRINT[d.f] || ''].filter(Boolean).join(' ').replace(/\s+/g, ' '); }
 
 function wordIndex(t, key) {
@@ -5684,7 +5686,7 @@ function rxLiquidVol(str, conc) {
 }
 function rxMlText(v) { return String(+(+v).toFixed(1)); }
 function rxRouteClass(t) {
-  if (/\b(eye|eyes|ophth\w*|oint\w*|cream|topical)\b/.test(t)) return 'topical';
+  if (/\b(eye|eyes|ophth\w*|oint\w*|cream|topical|spray|wound)\b/.test(t)) return 'topical';
   if (/\bneb\w*/.test(t)) return 'neb';
   // a capsule inhaler (dry powder): "DPI", "inhaled", "via Breezhaler", "Rotacap", "HandiHaler"
   if (/\b(dpi|inhaled|breez\w*|rotacaps?|rotahaler|handihaler|inhalation caps?\w*)\b/.test(t)) return 'dpi';
@@ -6005,7 +6007,7 @@ function parseRxLine(rawLine, depth) {
     s0 = s0.replace(/^(\d+(?:\.\d+)?)\s*(?:puffs?|inhalations?)(?![a-z])(?:\s*inhaled\b)?/i, (m, k) => `${k} puff${+k > 1 ? 's' : ''} inhaled`);
     sig = s0 || sig;
   }
-  else if (FORM_CLASS[entry.f] === 'topical') sig = sig.replace(/^(?:\d+(?:\.\d+)?\s*%\s*)?(?:eye\s+)?(?:oint(?:ment)?|cream|drops?)\b\.?\s*/i, '');
+  else if (FORM_CLASS[entry.f] === 'topical') sig = sig.replace(/^(?:\d+(?:\.\d+)?\s*%\s*)?(?:eye\s+)?(?:oint(?:ment)?|cream|drops?|wound\s+spray)\b[.,]?\s*/i, '');
   const it = rxItem({ label: drugLabel(entry), sig, src: rawLine, calc, s2: entry.s2 });
   if (entry.s2) { it.on = false; it.note = 'S2 drug — needs the yellow prescription; write it by hand'; }
   else if (strengthNote) it.note = strengthNote;
@@ -6169,6 +6171,7 @@ function rxSourceChanged() {
 function openRxModal(patient, text, sourceLabel, sources, pick, doctor) {
   rxPatient = patient;
   try { document.getElementById('rx-plain').checked = localStorage.getItem(RX_PLAIN_KEY) !== '0'; } catch (e) {}
+  try { document.getElementById('rx-brand').checked = localStorage.getItem(RX_BRAND_KEY) === '1'; } catch (e) {}
   rxSources = sources || [];
   const row = document.getElementById('rx-source-row'), sel = document.getElementById('rx-source-select');
   doctor = doctor || ordersBy(patient, '');
@@ -6235,6 +6238,7 @@ function renderRxItems() {
         <div class="rx-main">
           <input class="rx-label" list="rx-drug-list" value="${esc(it.label)}" onchange="rxLabelChanged(${i}, this.value)" placeholder="Medicine / supply">
           <input class="rx-sig" value="${esc(it.sig)}" oninput="rxSet(${i}, 'sig', this.value, true); rxPlainPreview(${i})" placeholder="Sig (how to give it)">
+          ${rxBrandOn() ? `<div class="rx-plain-prev">${rxBrandOf(it) ? 'Brand: ' + esc(rxBrandOf(it)) : 'No brand in the drug list'}</div>` : ''}
           <div class="rx-plain-prev" id="rx-plain-${i}">${rxPlainOn() && it.sig.trim() ? 'Prints as: ' + esc(rxPlainSig(expandMeds(it.sig.trim()), it)) : ''}</div>
           ${it.note || it.info || it.src ? `<div class="rx-note">${[it.note ? '⚠️ ' + esc(it.note) : '', it.info ? esc(it.info) : '', it.src ? 'Order: ' + esc(it.src) : ''].filter(Boolean).join(' · ')}</div>` : ''}
         </div>
@@ -6299,6 +6303,36 @@ function rxAddFromSearch() {
    "1 nebule q6h" → "Nebulize 1 nebule every 6 hours", "To run at 125 cc/hr (x 8 hrs)" → "To run at 125 mL per hour (for 8 hours)".
    Only the printed slip changes; the sig box keeps what the doctor wrote. */
 const RX_PLAIN_KEY = 'rxPlainSig_v1';
+/* ---- Brand names in ( ) ----
+   The brand comes from the drug list entry the item was matched to. An item typed or edited by hand
+   ("Chlorhexidine wound spray") has no entry, so its brand is looked up in the drug list by name, form and strength. */
+const RX_BRAND_KEY = 'rxBrand_v1';
+function rxBrandOn() { const el = document.getElementById('rx-brand'); return !!el && el.checked; }
+function rxBrandChanged() {
+  try { localStorage.setItem(RX_BRAND_KEY, rxBrandOn() ? '1' : '0'); } catch (e) {}
+  renderRxItems();
+}
+function rxBrandOf(it) {
+  const label = String(it?.label || '').trim(), low = label.toLowerCase();
+  if (!label || /\([^)]*\)\s*$/.test(label)) return '';   // a brand already written in ( )
+  const has = b => b && wordIndex(low, b.toLowerCase()) >= 0;   // the label is the brand itself ("Hyclens spray")
+  const e = it?.calc?.entry;
+  if (e?.b && (drugLabel(e).toLowerCase() === low || findDrugIn(label)?.gen === e.g)) return has(e.b) ? '' : e.b;   // not after the name was edited to another drug
+  const withBrand = allDrugs().filter(d => d.b);
+  const exact = withBrand.find(d => drugLabel(d).toLowerCase() === low);
+  if (exact) return has(exact.b) ? '' : exact.b;
+  const hit = findDrugIn(label); if (!hit) return '';
+  const group = (drugIndex().groups.get(hit.gen) || []).filter(d => d.b);
+  if (!group.length || group.some(d => has(d.b))) return '';
+  // a strength written in the label must be one the brand comes in; a form word picks between forms
+  const lowKey = medDrugStrKey(low), amt = rxAmount(low);
+  const score = d => (d.s && lowKey.includes(medDrugStrKey(d.s)) ? 2 : 0) + (low.includes((RX_FORM_PRINT[d.f] || d.f || '~').toLowerCase()) ? 1 : 0);
+  let c = amt ? group.filter(d => score(d) >= 2) : group;
+  if (!c.length) return '';
+  const top = Math.max(...c.map(score));
+  c = c.filter(d => score(d) === top);
+  return new Set(c.map(d => d.b)).size === 1 ? c[0].b : '';
+}
 function rxPlainOn() { const el = document.getElementById('rx-plain'); return el ? el.checked : true; }
 function rxPlainChanged() {
   try { localStorage.setItem(RX_PLAIN_KEY, rxPlainOn() ? '1' : '0'); } catch (e) {}
@@ -6308,7 +6342,7 @@ function rxPlainPreview(i) {
   const el = document.getElementById('rx-plain-' + i), it = rxItems[i]; if (!el || !it) return;
   el.textContent = rxPlainOn() && it.sig.trim() ? 'Prints as: ' + rxPlainSig(expandMeds(it.sig.trim()), it) : '';
 }
-const RX_NUM_WORD = { 2: 'twice', 3: '3 times', 4: '4 times', 5: '5 times', 6: '6 times' };
+const RX_NUM_WORD = { 1: 'once', 2: 'twice', 3: '3 times', 4: '4 times', 5: '5 times', 6: '6 times' };
 function rxPlainSig(sig, it) {
   const form = it?.calc?.entry?.f || '';
   const label = String(it?.label || '').toLowerCase();
@@ -6341,13 +6375,16 @@ function rxPlainSig(sig, it) {
   R(/\bq\.?\s*(\d+)\s*(?:days?|d)\b/gi, 'every $1 days');
   R(/\bq\.?\s*(\d+)(?![\d.a-z%\/])/gi, (m, n) => `every ${n} ${H(n)}`);   // "q8" = every 8 hours
   R(/\s*\/\s*(day|24\s*h(?:rs?|ours?)?)\b/gi, ' a day');   // "8 tabs/day" = 8 tabs a day
-  R(/\b(?:od|o\.d\.|qd|q\.d\.|once daily|daily)\b(?!\s*\(?eye)/gi, eye ? 'in the right eye' : 'once a day');
+  // "2x daily", "2 x a day", "twice daily", "3 times daily" — read before the plain "daily" (= once a day) below
+  R(/\b(\d)\s*x\s*(?:a\s*)?(?:day|daily)\b/gi, (m, n) => `${RX_NUM_WORD[n] || n + ' times'} a day`);
+  R(/\b(once|twice|thrice|\d+\s*times?)\s+(?:a\s+)?(?:day|daily)\b/gi, (m, n) => `${/^thrice$/i.test(n) ? '3 times' : /^1\s*times?$/i.test(n) ? 'once' : n.replace(/\s+/, ' ')} a day`);
+  R(/\b(?:od|o\.d\.)(?![a-z])(?!\s*\(?eye)/gi, eye ? 'in the right eye' : 'once a day');
+  R(/\b(?:qd|q\.d\.|daily)(?![a-z])/gi, 'once a day');
   R(/\bou\b/gi, eye ? 'in both eyes' : 'OU');
   R(/\bos\b/gi, eye ? 'in the left eye' : 'OS');
   R(/\b(?:bid|b\.i\.d\.?)(?![a-z])/gi, 'twice a day');
   R(/\b(?:tid|t\.i\.d\.?)(?![a-z])/gi, '3 times a day');
   R(/\b(?:qid|q\.i\.d\.?)(?![a-z])/gi, '4 times a day');
-  R(/\b(\d)\s*x\s*(?:a\s*)?(?:day|daily)\b/gi, (m, n) => `${RX_NUM_WORD[n] || n + ' times'} a day`);
   R(/\b(?:qhs|hs|h\.s\.)\b/gi, 'at bedtime');
   R(/\bqam\b/gi, 'every morning');
   R(/\bqpm\b/gi, 'every evening');
@@ -6395,7 +6432,7 @@ function rxPlainSig(sig, it) {
   R(/(\d+(?:\.\d+)?)\s*vials?\b/gi, (m, n) => `${n} ${plural(n, 'vial')}`);
   t = t.replace(/\s+/g, ' ').trim();
   // the verb the patient reads first
-  if (!/^(take|give|apply|instill|inhale|nebulize|dissolve|chew|insert|use|to run|run|regulate|inject|slowly|now|\d+ \w+ added)/i.test(t)) {
+  if (!/^(take|give|apply|spray|wash|clean|instill|inhale|nebulize|dissolve|chew|insert|use|to run|run|regulate|inject|slowly|now|\d+ \w+ added)/i.test(t)) {
     const verb = cls === 'oral' || cls === 'liquid' ? 'Take' : cls === 'neb' ? 'Nebulize' : cls === 'inhal' || cls === 'dpi' ? 'Inhale' : eye ? 'Instill' : cls === 'topical' ? 'Apply' : '';
     if (verb) t = verb + ' ' + t;
   }
@@ -6471,7 +6508,7 @@ function buildRxSlipsHTML(p, items, opts) {
       </div>
       <div class="rx-symbol">℞</div>
       ${list.length ? `<ol class="rx-list" start="${ci * RX_PER_SLIP + 1}">${list.map(it => `<li>
-        <div class="rx-drug"><span>${esc(it.label)}${opts.brand && it.calc?.entry?.b ? ` (${esc(it.calc.entry.b)})` : ''}</span><span class="rx-q">${it.qty !== '' && it.qty != null ? '#' + esc(it.qty) : ''}</span></div>
+        <div class="rx-drug"><span>${esc(it.label)}${opts.brand && rxBrandOf(it) ? ` (${esc(rxBrandOf(it))})` : ''}</span><span class="rx-q">${it.qty !== '' && it.qty != null ? '#' + esc(it.qty) : ''}</span></div>
         ${it.sig ? `<div class="rx-sigline-text">Sig: ${esc(it.sig)}</div>` : ''}</li>`).join('')}</ol>` : ''}
       ${ci === adviceAt ? `<div class="rx-advice"><div class="rx-advice-head">Advice / Follow-up:</div><div class="rx-advice-text">${esc(advice)}</div></div>` : ''}
       <div class="rx-foot">
