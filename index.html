@@ -3724,8 +3724,10 @@ function roundsPrevFindings(p) {
    - an IV / IM medicine is switched by mouth: an adult's to its tablet (MGH_PO_STEP), a child's to the usual syrup
      dosed by weight (MGH_PED_PO); a newborn's IV antibiotics stay IV for 7 days in
      all, sent home with a heplock; others are left out and named in a toast, to be added by hand
-   - a tracked antibiotic with a planned course gets "x N days" for the days still left; a switched one with no
-     planned course finishes the usual course (MGH_USUAL_DAYS) counted from its first IV dose
+   - a tracked antibiotic with a planned course gets "x N days" for the days still left; an order written "x N days",
+     or an antibiotic with no planned course, finishes what's left of it (MGH_USUAL_DAYS) counted from its first dose
+   - a medicine for the illness itself (PPI, antiemetic, pain reliever, mucolytic, antihistamine …) gets a short home
+     course (MGH_HOME_DAYS, up to a week); maintenance medicines from the history get no end date
    Unticking takes the block out again, as long as it hasn't been edited. */
 // the usual home instructions, after the home medicines: for a newborn, and for a mother who has delivered
 const MGH_NB_INSTRUCTIONS = [
@@ -3788,7 +3790,29 @@ const MGH_PED_PO = (() => {
 // usual whole course in days, counted from the first IV dose, for a medicine switched to by mouth
 const MGH_USUAL_DAYS = { 'Ampicillin': 7, 'Penicillin G': 7, 'Amoxicillin': 7, 'Ampicillin-Sulbactam': 7, 'Co-amoxiclav': 7,
   'Ceftriaxone': 7, 'Cefuroxime': 7, 'Cefotaxime': 7, 'Oxacillin': 7, 'Cloxacillin': 7, 'Cefazolin': 7, 'Azithromycin': 5,
-  'Metronidazole': 7, 'Clindamycin': 7, 'Ciprofloxacin': 7, 'Levofloxacin': 7 };
+  'Metronidazole': 7, 'Clindamycin': 7, 'Ciprofloxacin': 7, 'Levofloxacin': 7,
+  // by-mouth antibiotics / antivirals started on the ward finish the same way, counted from their first dose
+  'Cefalexin': 7, 'Cefixime': 7, 'Clarithromycin': 7, 'Cotrimoxazole': 7, 'Doxycycline': 7, 'Nitrofurantoin': 5,
+  'Oseltamivir': 5, 'Acyclovir': 7 };
+// medicines for the illness itself, not taken for good: how many days to take them at home, counted from discharge
+// (at most a week, except zinc for diarrhea, which is a 14-day course). Medicines the patient was already taking
+// before admission (from the history) keep no end date.
+const MGH_HOME_DAYS = {
+  // stomach protection / acid
+  'omeprazole': 7, 'esomeprazole': 7, 'pantoprazole': 7, 'lansoprazole': 7, 'rabeprazole': 7, 'ranitidine': 7, 'famotidine': 7,
+  // nausea, vomiting, cramps
+  'metoclopramide': 3, 'domperidone': 3, 'ondansetron': 3, 'hyoscine-n-butylbromide': 3,
+  // pain and fever
+  'paracetamol': 3, 'mefenamic acid': 5, 'ibuprofen': 5, 'naproxen': 5, 'celecoxib': 5, 'diclofenac': 5, 'ketorolac': 5, 'tramadol': 5,
+  // cough, colds, allergy
+  'ambroxol': 7, 'carbocisteine': 7, 'acetylcysteine': 7, 'cetirizine': 7, 'loratadine': 7, 'fexofenadine': 7, 'diphenhydramine': 3,
+  // steroid burst (asthma / COPD flare)
+  'prednisone': 5, 'methylprednisolone': 5,
+  // others
+  'betahistine': 7, 'tranexamic acid': 5, 'mupirocin': 7, 'zinc': 14, 'zinc sulfate': 14,
+};
+// "x 7 days" / "for 2 weeks" written in an order, taken out so the days still left can be written instead
+function mghStripDays(t) { return String(t).replace(/[\s,]*\b(?:x|for)\s*\d+\s*(?:days?|d|weeks?|wks?)(?![a-z])/i, '').trim(); }
 function mghPedOrder(step, wt) {
   if (!wt) return step.t.replace('{V}', `${step.mgkg} mg/kg/dose (weigh the child)`);
   const mg = Math.min(step.mgkg * wt, step.max);
@@ -3837,9 +3861,11 @@ function mghActiveMeds(p, roundText) {
     if (rxFreq(expandMeds(line).toLowerCase()) === 'once') return;   // stat / single doses don't go home
     // a re-written order moves to where it was last written; the course still counts from its first day
     const since = active.get(d.key)?.since || on;
+    // home: taken before admission (in the history), so it isn't given an end date
+    const home = !!(active.get(d.key)?.maint || active.get(d.key)?.home);
     active.delete(d.key);
     // typed: written in this round's box already, so the MGH order doesn't repeat it
-    active.set(d.key, { gen: d.gen, line, since, typed: n >= logN });
+    active.set(d.key, { gen: d.gen, line, since, home, typed: n >= logN });
   });
   return [...active.values()];
 }
@@ -3877,7 +3903,7 @@ function mghCourseOf(p, gen) {
 function mghHomeMeds(p, roundText) {
   const ctx = medPatientCtx(p), lines = [], left = [];
   let heplock = false;
-  mghActiveMeds(p, roundText).forEach(({ gen, line, maint, since, typed }) => {
+  mghActiveMeds(p, roundText).forEach(({ gen, line, maint, home, since, typed }) => {
     if (typed) return;
     if (maint) { if (!lines.includes(line)) lines.push(line); return; }   // taken at home before, kept as written
     // a newborn's birth prophylaxis (Vitamin K, Erythromycin eye ointment, Hepatitis B vaccine, BCG) is given here, not at home
@@ -3916,15 +3942,22 @@ function mghHomeMeds(p, roundText) {
       // the IV dose's "PRN for …" reason follows it by mouth
       const prn = line.match(/\bprn\b.*$/i);
       if (prn && !/\bPRN\b/.test(out)) out += ' ' + prn[0];
-      // no planned course in the tracker: finish the usual course, counted from the first IV dose
-      if (!planned && MGH_USUAL_DAYS[gen]) {
-        planned = MGH_USUAL_DAYS[gen];
-        left_days = planned - (course ? abxDay(course) : days(since));
-        if (left_days <= 0) { left.push(gen + ' (usual course done)'); return; }
-      }
     }
     if (!out) { left.push(gen); return; }
-    if (planned && rxDays(out.toLowerCase()) == null) out += ` x ${left_days} day${left_days > 1 ? 's' : ''}`;
+    // no planned course in the tracker, and not a medicine taken before admission: how long to take it at home
+    if (!planned && !home) {
+      const written = rxDays(expandMeds(line).toLowerCase()), usual = MGH_USUAL_DAYS[gen];
+      if (written || usual) {
+        // a course ("x 7 days" in the order, else the usual course) finishes what's left, counted from the first dose
+        planned = written || usual;
+        left_days = planned - (course ? abxDay(course) : days(since));
+        if (left_days <= 0) { left.push(gen + (written ? ' (course done)' : ' (usual course done)')); return; }
+      } else if (MGH_HOME_DAYS[gen.toLowerCase()]) {
+        planned = left_days = MGH_HOME_DAYS[gen.toLowerCase()];
+      }
+    }
+    // the days still left replace any "x N days" copied over from the hospital order
+    if (planned) out = `${mghStripDays(out)} x ${left_days} day${left_days > 1 ? 's' : ''}`;
     if (!lines.some(l => medStdKey(l) === medStdKey(out))) lines.push(out);
   });
   return { lines, left, heplock };
