@@ -3615,22 +3615,38 @@ function stopCensus() {
   unloadArchive();
   unloadOpd();
   censusStarted = false;
+  dbOnline = false;
+  clearCensusCache();   // signed out: no patient list left on this device (the unsent outbox stays, to send at next sign-in)
 }
 function startCensus() {
   if (censusStarted) return;   // attach listeners only once per sign-in
   censusStarted = true;
   if (showingDischarged) loadArchiveIfNeeded();
   if (showingOpd) loadOpdIfNeeded();
+  // Offline start: show the last census this phone saw until the live one arrives
+  const cached = loadCensusCache();
+  if (cached && cached.patients && !Object.keys(patients).length) {
+    patients = applyOutbox({ ...cached.patients });
+    renderPatients();
+    if (showingRounds) renderRounds();
+    document.getElementById('last-updated').textContent = 'Offline copy from ' +
+      new Date(cached.at).toLocaleTimeString('en-PH', {hour:'2-digit', minute:'2-digit'});
+  }
   db.ref('patients').on('value', snap => {
     // ghosts (nameless fragments of discharged patients, see isRealPatient) are not patients
-    patients = Object.fromEntries(Object.entries(snap.val() || {}).filter(([, p]) => isRealPatient(p)));
+    const live = Object.fromEntries(Object.entries(snap.val() || {}).filter(([, p]) => isRealPatient(p)));
+    saveCensusCache(live);
+    // rounds saved on this phone but not yet sent still show as saved
+    patients = applyOutbox(live);
     renderPatients();
     if (showingRounds) renderRounds();
     document.getElementById('last-updated').textContent =
       'Synced ' + new Date().toLocaleTimeString('en-PH', {hour:'2-digit', minute:'2-digit'});
   });
   db.ref('.info/connected').on('value', snap => {
-    setConn(snap.val(), snap.val() ? 'Live — synced' : 'Reconnecting...');
+    dbOnline = !!snap.val();
+    showConn();
+    if (dbOnline) flushOutbox();
   });
   db.ref('doctorLicenses').on('value', snap => { doctorLicenses = { ...localLicenses(), ...(snap.val() || {}) }; },
     err => { console.warn('doctorLicenses not readable — using this browser\'s saved numbers', err); doctorLicenses = localLicenses(); });
@@ -7055,13 +7071,13 @@ async function saveRoundsNotes() {
   const ivfNew = ivfFromOrders(ivfBefore, pending.orders);
   const ivfNow = ivfNew != null ? ivfNew : ivfBefore;
   if (ivfNow !== (p.ivf || '')) moved.ivf = ivfNow;
-  if (Object.keys(moved).length && !(await updateLivePatient(id, moved))) { closeRoundsModal(); return; }
   closeRoundsModal();
   const hasContent = pending.ss || pending.dx || pending.labsOrdered || pending.labsPending.length || pending.labs || pending.orders || pending.plan || pending.remarks;
+  const offlineNote = dbOnline ? '' : ' (on this phone — sends when online)';
   if (!hasContent) {
     // nothing entered — clear any pending state back to neutral
-    await db.ref('patients/'+id+'/round').remove();
-    showToast(Object.keys(moved).length ? '✓ Patient details updated' : 'No notes entered — patient cleared');
+    if (!(await saveRoundsChange(id, { ...moved, round: null }))) return;
+    showToast((Object.keys(moved).length ? '✓ Patient details updated' : 'No notes entered — patient cleared') + offlineNote);
     return;
   }
   const round = { status:'pending', pending, visitedAt: Date.now() };
@@ -7069,10 +7085,11 @@ async function saveRoundsNotes() {
   if (p.round?.chartedAt) round.chartedAt = p.round.chartedAt;
   if (p.round?.fresh) round.fresh = p.round.fresh;   // keep this round's highlights through a re-chart
   if (ivfNew != null && ivfNew !== ivfBefore) { round.ivfBefore = ivfBefore; round.ivfSet = ivfNew; }
-  if (!(await updateLivePatient(id, { round }))) return;
+  // ward/bed/flags and the notes go as one save, so they are kept together on the phone when offline
+  if (!(await saveRoundsChange(id, { ...moved, round }))) return;
   medLearn(id, { ...p, dx: pending.dx || p.dx }, pending.orders);
-  showToast(moved.ivf != null ? `Notes saved · IVF now: ${moved.ivf || '—'} — chart in IHOMIS, then mark Charted`
-                              : 'Notes saved — chart in IHOMIS, then mark Charted', moved.ivf != null ? 3500 : undefined);
+  showToast((moved.ivf != null ? `Notes saved · IVF now: ${moved.ivf || '—'} — chart in IHOMIS, then mark Charted`
+                               : 'Notes saved — chart in IHOMIS, then mark Charted') + offlineNote, moved.ivf != null || offlineNote ? 4000 : undefined);
 }
 
 // merge one patient's pending notes into their record (returns the update object, or null if nothing pending)
@@ -7108,8 +7125,8 @@ function chartUpdate(p) {
 
 async function markCharted(id) {
   const p = patients[id]; if (!p || p.round?.status !== 'pending') return;
-  if (!(await updateLivePatient(id, chartUpdate(p)))) return;
-  showToast('✓ Charted — merged into record');
+  if (!(await saveRoundsChange(id, chartUpdate(p)))) return;
+  showToast('✓ Charted — merged into record' + (dbOnline ? '' : ' (on this phone — sends when online)'));
 }
 
 /* ===== START NEW ROUND ===== */
@@ -7198,6 +7215,11 @@ function doLogout() {
   firebase.auth().signOut();
 }
 
+function showConn() {
+  const n = readOutbox().length;
+  setConn(dbOnline, dbOnline ? (n ? `Live — sending ${n} saved round${n !== 1 ? 's' : ''}...` : 'Live — synced')
+                             : (n ? `Offline — ${n} round${n !== 1 ? 's' : ''} saved on this phone` : 'Offline — saves will wait on this phone'));
+}
 function setConn(ok, txt) {
   document.getElementById('conn-dot').style.background = ok ? '#22c55e' : '#f59e0b';
   document.getElementById('conn-text').textContent = txt;
@@ -7249,16 +7271,7 @@ function updateLivePatient(id, upd) {
   if (!id || !upd) return Promise.resolve(false);
   return db.ref('patients/' + id).transaction(cur => {
     if (!isRealPatient(cur)) return;   // discharged / removed — abort, never write a fragment
-    const next = { ...cur };
-    Object.entries(upd).forEach(([k, v]) => {
-      const path = k.split('/'); let o = next;
-      for (let i = 0; i < path.length - 1; i++) {
-        o[path[i]] = o[path[i]] && typeof o[path[i]] === 'object' ? { ...o[path[i]] } : {};
-        o = o[path[i]];
-      }
-      if (v === null || v === undefined) delete o[path[path.length - 1]]; else o[path[path.length - 1]] = v;
-    });
-    return next;
+    return applyUpd(cur, upd);
   }).then(async r => {
     if (r.committed) return true;
     const live = await stillOnCensus(id);
@@ -7274,6 +7287,98 @@ function updateLivePatient(id, upd) {
     return false;
   });
 }
+// copy of a patient with a partial update applied ('a/b' keys reach inside; null/undefined deletes)
+function applyUpd(cur, upd) {
+  const next = { ...cur };
+  Object.entries(upd).forEach(([k, v]) => {
+    const path = k.split('/'); let o = next;
+    for (let i = 0; i < path.length - 1; i++) {
+      o[path[i]] = o[path[i]] && typeof o[path[i]] === 'object' ? { ...o[path[i]] } : {};
+      o = o[path[i]];
+    }
+    if (v === null || v === undefined) delete o[path[path.length - 1]]; else o[path[path.length - 1]] = v;
+  });
+  return next;
+}
+
+/* ===== OFFLINE ROUNDS =====
+   On weak data a save used to wait for the server, and if the app was closed first the notes were lost.
+   Now rounds saves (Save notes, Charted) go to an OUTBOX in this phone's storage first: the census shows
+   them at once, and they are sent, oldest first, whenever there is a connection, even after the app is
+   closed and reopened. Each one still goes through the updateLivePatient guard, so notes typed offline
+   never bring back a patient another device discharged. The last census seen is also kept on the phone
+   so the app opens with patients when there is no signal; it is wiped at sign-out. */
+const CENSUS_CACHE_KEY = 'census_patients_cache_v1';
+const OUTBOX_KEY = 'census_rounds_outbox_v1';
+let dbOnline = false, outboxFlushing = false, outboxRetryTimer = null;
+function saveCensusCache(map) { try { localStorage.setItem(CENSUS_CACHE_KEY, JSON.stringify({ at: Date.now(), patients: map })); } catch (e) {} }
+function loadCensusCache() { try { return JSON.parse(localStorage.getItem(CENSUS_CACHE_KEY) || 'null'); } catch (e) { return null; } }
+function clearCensusCache() { try { localStorage.removeItem(CENSUS_CACHE_KEY); } catch (e) {} }
+function readOutbox() { try { const l = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+function writeOutbox(list) {
+  try { if (list.length) localStorage.setItem(OUTBOX_KEY, JSON.stringify(list)); else localStorage.removeItem(OUTBOX_KEY); return true; }
+  catch (e) { return false; }
+}
+function applyOutbox(map) {
+  readOutbox().forEach(it => { if (isRealPatient(map[it.id])) map[it.id] = applyUpd(map[it.id], it.upd); });
+  return map;
+}
+// Save a rounds change to the phone, show it, and send it when there is a connection. Returns true once
+// it is kept on the phone (false only if it couldn't be kept and the direct save failed too).
+async function saveRoundsChange(id, upd) {
+  const p = patients[id];
+  if (!id || !upd || !p) return false;
+  const list = readOutbox();
+  list.push({ key: uid(), id, upd, at: Date.now(), name: p.name || '' });
+  if (!writeOutbox(list)) return updateLivePatient(id, upd);   // phone storage full: old direct save
+  patients[id] = applyUpd(p, upd);
+  renderPatients();
+  if (showingRounds) renderRounds();
+  showConn();
+  flushOutbox();
+  return true;
+}
+// one outbox item to the server: 'ok' (sent), 'gone' (patient no longer admitted), 'retry' (no connection yet)
+async function sendOutboxItem(it) {
+  let newer = false;
+  const r = await db.ref('patients/' + it.id).transaction(cur => {
+    if (!isRealPatient(cur)) return;
+    // another device saved this patient's round after these notes were typed: don't overwrite it
+    newer = !!(it.upd.round !== undefined && cur.round && (cur.round.visitedAt || 0) > it.at);
+    const upd = { ...it.upd };
+    if (newer) delete upd.round;
+    return applyUpd(cur, upd);
+  });
+  if (r.committed) return newer ? 'newer' : 'ok';
+  const live = await stillOnCensus(it.id);
+  if (live === null) return 'retry';
+  if (live) { await db.ref('patients/' + it.id).update(Object.fromEntries(Object.entries(it.upd).map(([k, v]) => [k, v === undefined ? null : v]))); return 'ok'; }
+  return 'gone';
+}
+async function flushOutbox() {
+  if (outboxFlushing || !censusStarted || !dbOnline) return;
+  outboxFlushing = true;
+  clearTimeout(outboxRetryTimer);
+  try {
+    for (;;) {
+      const it = readOutbox()[0];
+      if (!it) break;
+      let res;
+      try {
+        // weak signal: give up waiting after 30 s and try again later (sending twice is harmless)
+        res = await Promise.race([sendOutboxItem(it), new Promise(ok => setTimeout(() => ok('retry'), 30000))]);
+      } catch (e) { console.warn('rounds outbox: send failed, will retry', e); res = 'retry'; }
+      if (res === 'retry') { outboxRetryTimer = setTimeout(flushOutbox, 20000); break; }
+      writeOutbox(readOutbox().filter(x => x.key !== it.key));
+      const when = new Date(it.at).toLocaleTimeString('en-PH', {hour:'2-digit', minute:'2-digit'});
+      if (res === 'gone') showToast(`⚠️ ${it.name || 'A patient'}: notes from ${when} not sent — no longer on the census (discharged on another device?)`, 6000);
+      if (res === 'newer') showToast(`⚠️ ${it.name || 'A patient'}: notes from ${when} not sent — a newer round was saved on another device`, 6000);
+    }
+  } finally { outboxFlushing = false; showConn(); }
+}
+// a phone that was asleep or offline: try again when the browser says the network is back
+window.addEventListener('online', () => flushOutbox());
+
 // findPatient refs: census patients go through the guard, archive records update normally
 function updatePatientRef(ref, upd) {
   const m = /^patients\/([^/]+)$/.exec(ref || '');
