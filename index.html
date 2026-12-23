@@ -2188,6 +2188,7 @@ function medOrderFromLine(line, ctx) {
     .replace(/^(?:therapeutics|meds?|medications?)\s*:\s*/i, '').replace(/[\s.;,]+$/, '').replace(/\s+/g, ' ').trim();
   if (t.length < 5 || t.length > 160) return null;
   if (/^(hold|discontinue|d\/c|dc|stop|omit|no more|continue|cont\.?|shift|switch|change|refer|monitor|for |may go|mgh|secure|admit|diet|ivf|npo)\b/i.test(t)) return null;
+  if (IVF_RATE_LINE.test(t)) return null;   // IVF rate changes are worked out per patient, never learned
   t = medStdOrder(rxOneUnit(expandMeds(t)));
   const hit = findDrugIn(t);
   const dose = rxAmount(hit ? t.slice(hit.i + hit.key.length) : t);
@@ -2710,27 +2711,63 @@ function ivfOptions(fluid, vol, ctx) {
     const gtts = Math.max(1, Math.round(rate / IVF_GTTS_DIV));
     opts.push({ shown: `${name} at ${gtts} gtts/min (${tag})`, sub: `${sub} → ${cc} cc/hr ÷ ${IVF_GTTS_DIV} = ${gtts} gtts/min` });
   };
-  let wt = ctx.wt, wtNote = '';
-  if (wt && !ped) {
-    const ibw = ivfIBW(ctx.ht, ctx.sex);
-    if (ibw && wt > 1.2 * ibw) { wtNote = ` (ideal body weight; actual ${wt} kg)`; wt = Math.round(ibw); }
-  }
+  const wt = ctx.wt;
   if (wt && ctx.nb) {
     IVF_NB_TFR.forEach(t => add(t * wt / 24, `${t} cc/kg/day`, `${t} cc/kg/day × ${wt} kg ÷ 24 = ${Math.round(t * wt / 24)} cc/hr · newborn total fluids`));
   } else if (wt) {
-    const cap = ped ? 100 : 120, raw = ivfMR(wt), mr = Math.min(cap, raw);
-    const mrWhy = `4-2-1 rule for ${wt} kg${wtNote} = ${Math.round(raw)} cc/hr` + (raw > cap ? ` → capped at ${cap} cc/hr (${ped ? '2.4' : '~3'} L/day max)` : '');
-    add(mr, 'MR', mrWhy);
-    IVF_MR_PLUS.forEach(p => add(mr * (1 + p / 100), `MR + ${p}%`, `MR ${Math.round(mr)} × ${1 + p / 100}` + (ped ? ` = ${Math.round(mr * (1 + p / 100))} cc/hr` : '')));
-    IVF_CC_KG_HR.forEach(c => add(c * wt, `${c} cc/kg/hr`, `${c} cc/kg/hr × ${wt} kg${wtNote}`));
+    ivfWtRates(ctx, IVF_CC_KG_HR).forEach(r => add(r.cc, r.tag, r.sub));
   }
   [8, 12].forEach(h => add(vol / h, `x ${h} hrs`, `${ivfVolText(vol)} over ${h} hours`));
   opts.push({ shown: `${name} KVO`, sub: 'to keep the vein open' });
   if (!wt) opts.unshift({ shown: name, sub: 'Enter the patient\'s weight to get MR and cc/kg/hr rates', partial: true, hint: true });
   return opts;
 }
+/* ---- a new rate for the running IVF: "Increase IVF rate to", "Decrease IVF to", "Regulate IVF at" ----
+   Offers this patient's own rates, in Kim's order: 5 · 4 · 3 cc/kg/hr, MR, MR + 30 · 60 · 90% (KVO too when lowering).
+   "Increase IVF rate to 35 gtts/min (3 cc/kg/hr)" — gtts/min for 16 and over, mL/hr under 16, as in the fluid picker. */
+const IVF_RATE_LEAD = /^((?:please\s+|kindly\s+)?(?:increase|decrease|regulate|re-regulate|adjust|titrate|run|change|reduce|lower|raise|maintain|shift|slow(?:\s+down)?|speed\s+up|taper|wean|drop|cut|bump\s+up|bring\s+(?:down|up)|continue|cont\.?|resume)\s+(?:the\s+)?(?:rate\s+of\s+(?:the\s+)?)?(?:present\s+|current\s+|running\s+)?(?:ivf|iv\s*fluids?|fluids?)(?:\s+(?:rate|drip|infusion))?)(?:\s+(to|at|@))?(?![a-z])\s*/i;
+const IVF_RATE_CC_KG_HR = [5, 4, 3];
+// a written line that only sets an IV fluid rate — never learned as a medicine, never offered as one
+const IVF_RATE_LINE = /\b(?:ivf|iv\s*fluids?|kvo)\b|\d\s*(?:u|µ|mc|micro)?\s*gtts?\s*\/?\s*min|cc\s*\/\s*kg\s*\/\s*h/i;
+// this patient's weight-based rates: [{ cc, tag, sub }]
+function ivfWtRates(ctx, ccKgHr) {
+  const out = [], ped = ctx.ivfPed;
+  let wt = ctx.wt, wtNote = '';
+  if (!wt) return out;
+  if (!ped) {
+    const ibw = ivfIBW(ctx.ht, ctx.sex);
+    if (ibw && wt > 1.2 * ibw) { wtNote = ` (ideal body weight; actual ${wt} kg)`; wt = Math.round(ibw); }
+  }
+  const cap = ped ? 100 : 120, raw = ivfMR(wt), mr = Math.min(cap, raw);
+  const mrWhy = `4-2-1 rule for ${wt} kg${wtNote} = ${Math.round(raw)} cc/hr` + (raw > cap ? ` → capped at ${cap} cc/hr (${ped ? '2.4' : '~3'} L/day max)` : '');
+  const cckg = () => ccKgHr.forEach(c => out.push({ cc: c * wt, tag: `${c} cc/kg/hr`, sub: `${c} cc/kg/hr × ${wt} kg${wtNote}` }));
+  const mrs = () => {
+    out.push({ cc: mr, tag: 'MR', sub: mrWhy });
+    IVF_MR_PLUS.forEach(p => out.push({ cc: mr * (1 + p / 100), tag: `MR + ${p}%`, sub: `MR ${Math.round(mr)} × ${1 + p / 100}` + (ped ? ` = ${Math.round(mr * (1 + p / 100))} cc/hr` : '') }));
+  };
+  if (ccKgHr === IVF_RATE_CC_KG_HR) { cckg(); mrs(); } else { mrs(); cckg(); }
+  return out;
+}
+function ivfRateAcItems(q, ctx) {
+  const m = q.match(IVF_RATE_LEAD);
+  if (!m || ivfFind(q)) return null;
+  const lead = m[1].replace(/\s+/g, ' ').trim() + ' ' + (m[2] || (/^(?:please\s+|kindly\s+)?(regulate|re-regulate|run|maintain|continue|cont|resume)/i.test(m[1]) ? 'at' : 'to'));
+  const opts = [];
+  if (!ctx.wt) opts.push({ shown: lead, sub: 'Enter the patient\'s weight to get MR and cc/kg/hr rates', partial: true, hint: true });
+  ivfWtRates(ctx, IVF_RATE_CC_KG_HR).forEach(r => {
+    const cc = Math.round(r.cc);
+    if (!(cc > 0)) return;
+    if (ctx.ivfPed) { opts.push({ shown: `${lead} ${cc} mL/hr (${r.tag})`, sub: r.sub }); return; }
+    const gtts = Math.max(1, Math.round(r.cc / IVF_GTTS_DIV));
+    opts.push({ shown: `${lead} ${gtts} gtts/min (${r.tag})`, sub: `${r.sub} → ${cc} cc/hr ÷ ${IVF_GTTS_DIV} = ${gtts} gtts/min` });
+  });
+  if (!/^(?:please\s+|kindly\s+)?(increase|raise|speed|bump|bring\s+up)/i.test(m[1])) opts.push({ shown: `${lead} KVO`, sub: 'to keep the vein open' });
+  const restWords = medWords(q.slice(m[0].length));
+  return restWords.length ? opts.filter(o => { const w = medWords(o.shown.slice(lead.length) + ' ' + (o.sub || '')); return restWords.every(x => w.some(y => y.startsWith(x))); }) : opts;
+}
 // the IVF suggestions for the typed text, or null when the line isn't an IV fluid
 function ivfAcItems(q, ctx, isIvfBox) {
+  if (!isIvfBox) { const rate = ivfRateAcItems(q, ctx); if (rate) return rate; }
   const r = ivfParse(q, isIvfBox);
   if (!r) return null;
   if (r.partial) {
@@ -2847,6 +2884,7 @@ function medAcUpdate(el) {
   const whole = medNorm(ln.whole);
   const scored = [], found = [];
   medCandidates(ctx).forEach(c => {
+    if (IVF_RATE_LINE.test(c.t)) return;   // an IVF rate learned from another patient
     const shown = medShownText(c, ctx);
     if (medNorm(shown) === whole) return;
     const words = medWords(shown + ' ' + medAliasesFor(shown));
