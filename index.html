@@ -2725,7 +2725,7 @@ function ivfOptions(fluid, vol, ctx) {
 /* ---- a new rate for the running IVF: "Increase IVF rate to", "Decrease IVF to", "Regulate IVF at" ----
    Offers this patient's own rates, in Kim's order: 5 · 4 · 3 cc/kg/hr, MR, MR + 30 · 60 · 90% (KVO too when lowering).
    "Increase IVF rate to 35 gtts/min (3 cc/kg/hr)" — gtts/min for 16 and over, mL/hr under 16, as in the fluid picker. */
-const IVF_RATE_LEAD = /^((?:please\s+)?(?:increase|decrease|regulate|adjust|titrate|run|change|reduce|lower|raise|maintain|shift)\s+(?:the\s+)?(?:present\s+|current\s+)?(?:ivf|iv\s*fluids?|fluids?)(?:\s+rate)?)(?:\s+(to|at|@))?(?![a-z])\s*/i;
+const IVF_RATE_LEAD = /^((?:please\s+|kindly\s+)?(?:increase|decrease|regulate|re-regulate|adjust|titrate|run|change|reduce|lower|raise|maintain|shift|slow(?:\s+down)?|speed\s+up|taper|wean|drop|cut|bump\s+up|bring\s+(?:down|up)|continue|cont\.?|resume)\s+(?:the\s+)?(?:rate\s+of\s+(?:the\s+)?)?(?:present\s+|current\s+|running\s+)?(?:ivf|iv\s*fluids?|fluids?)(?:\s+(?:rate|drip|infusion))?)(?:\s+(to|at|@))?(?![a-z])\s*/i;
 const IVF_RATE_CC_KG_HR = [5, 4, 3];
 // a written line that only sets an IV fluid rate — never learned as a medicine, never offered as one
 const IVF_RATE_LINE = /\b(?:ivf|iv\s*fluids?|kvo)\b|\d\s*(?:u|µ|mc|micro)?\s*gtts?\s*\/?\s*min|cc\s*\/\s*kg\s*\/\s*h/i;
@@ -2751,7 +2751,7 @@ function ivfWtRates(ctx, ccKgHr) {
 function ivfRateAcItems(q, ctx) {
   const m = q.match(IVF_RATE_LEAD);
   if (!m || ivfFind(q)) return null;
-  const lead = m[1].replace(/\s+/g, ' ').trim() + ' ' + (m[2] || (/^(regulate|run|maintain)/i.test(m[1]) ? 'at' : 'to'));
+  const lead = m[1].replace(/\s+/g, ' ').trim() + ' ' + (m[2] || (/^(?:please\s+|kindly\s+)?(regulate|re-regulate|run|maintain|continue|cont|resume)/i.test(m[1]) ? 'at' : 'to'));
   const opts = [];
   if (!ctx.wt) opts.push({ shown: lead, sub: 'Enter the patient\'s weight to get MR and cc/kg/hr rates', partial: true, hint: true });
   ivfWtRates(ctx, IVF_RATE_CC_KG_HR).forEach(r => {
@@ -2761,7 +2761,7 @@ function ivfRateAcItems(q, ctx) {
     const gtts = Math.max(1, Math.round(r.cc / IVF_GTTS_DIV));
     opts.push({ shown: `${lead} ${gtts} gtts/min (${r.tag})`, sub: `${r.sub} → ${cc} cc/hr ÷ ${IVF_GTTS_DIV} = ${gtts} gtts/min` });
   });
-  if (!/^(increase|raise)/i.test(m[1])) opts.push({ shown: `${lead} KVO`, sub: 'to keep the vein open' });
+  if (!/^(?:please\s+|kindly\s+)?(increase|raise|speed|bump|bring\s+up)/i.test(m[1])) opts.push({ shown: `${lead} KVO`, sub: 'to keep the vein open' });
   const restWords = medWords(q.slice(m[0].length));
   return restWords.length ? opts.filter(o => { const w = medWords(o.shown.slice(lead.length) + ' ' + (o.sub || '')); return restWords.every(x => w.some(y => y.startsWith(x))); }) : opts;
 }
