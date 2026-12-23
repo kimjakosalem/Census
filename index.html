@@ -212,6 +212,26 @@ if ('serviceWorker' in navigator) {
   .lab-pending-chip.resulting{width:100%;flex-wrap:wrap}
   .lab-pending-chip input[type=text]{padding:5px 8px;font-size:12px;flex:1;min-width:140px}
   .lab-pending-chip .btn-sm{padding:2px 8px;font-size:11px}
+  .lab-pending-chip select.cbc-freq{padding:2px 4px;font-size:11px;width:auto;min-width:0}
+  .lab-pending-chip.cbc-serial{border-color:#7f1d1d;background:#2a0f0f;color:#fca5a5}
+  .cbc-today{font-size:10px;opacity:.8;margin-left:2px}
+  .cbc-trend .cbc-line{display:block;white-space:normal}
+  .cbc-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:.85em;opacity:.85;margin-top:2px}
+  .cbc-flag{padding:1px 6px;border-radius:6px;font-weight:600;font-size:.95em}
+  .cbc-flag.warn{background:#3a2a00;color:#fbbf24}
+  .cbc-flag.bad{background:#3b0d0d;color:#f87171}
+  .cbc-flag.crit{background:#dc2626;color:#fff}
+  .cbc-box #r-cbc-trend{font-size:13px;margin-bottom:6px}
+  .cbc-quick,.cbc-board-inputs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .cbc-quick input,.cbc-board-inputs input{width:78px;flex:0 0 auto;padding:6px 8px}
+  .cbc-quick input[type=time]{width:120px}
+  .cbc-board-time{display:flex;gap:8px;align-items:center;margin-bottom:10px;font-size:13px}
+  .cbc-board-time input{width:130px}
+  .cbc-board-row{display:flex;flex-wrap:wrap;gap:8px 14px;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)}
+  .cbc-board-row.saved .cbc-board-who strong::after{content:' ✓';color:#34d399}
+  .cbc-board-info{flex:1 1 260px;min-width:0;font-size:13px}
+  .cbc-board-who{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline;margin-bottom:2px}
+  .cbc-board-who span{color:var(--text3);font-size:12px}
 
   /* admitting orders — history modal, styled like the printed order lines */
   .order-line{margin-bottom:10px;padding:9px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:8px}
@@ -661,7 +681,10 @@ if ('serviceWorker' in navigator) {
           <button class="btn btn-outline btn-sm" id="rounds-priority-toggle" onclick="toggleRoundsPriorityOnly()" title="Round on the priority/critical patients first — show only them">⚡<span class="btn-label-short">Priority</span><span class="btn-label-full"> Priority Only</span></button>
           <button class="btn btn-outline btn-sm" id="rounds-mgh-toggle" onclick="toggleRoundsMghOnly()" title="Show only patients flagged May Go Home">🏠<span class="btn-label-short">MGH</span><span class="btn-label-full"> MGH Only</span></button>
         </div>
-        <button class="btn btn-outline btn-sm" onclick="startNewRound()">🔄 Start New Round</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-outline btn-sm" onclick="openCbcBoard()" title="Type Hct / platelet results for every patient on serial CBC or with dengue, one after another">🩸 CBC Board</button>
+          <button class="btn btn-outline btn-sm" onclick="startNewRound()">🔄 Start New Round</button>
+        </div>
       </div>
       <div style="font-size:13px;color:var(--text2);margin-bottom:12px">
         Tap a patient to add new findings, transcribe them into IHOMIS, then mark <strong style="color:#34d399">✓ Charted</strong>.
@@ -1830,9 +1853,20 @@ if ('serviceWorker' in navigator) {
           <div class="labs-pending-box" id="r-labs-pending-list"></div>
           <textarea id="r-labsOrdered" style="display:none"></textarea>
         </div>
+        <div class="form-group full cbc-box" id="r-cbc-box" style="display:none">
+          <label>🩸 CBC — Hct &amp; platelet <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3)">— goes into New Lab Results</span></label>
+          <div id="r-cbc-trend" class="cbc-trend"></div>
+          <div class="cbc-quick">
+            <input type="time" id="r-cbc-time" title="Time the blood was drawn">
+            <input type="text" id="r-cbc-hct" inputmode="decimal" placeholder="Hct" onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('r-cbc-plt').focus();}">
+            <input type="text" id="r-cbc-plt" inputmode="decimal" placeholder="Plt" onkeydown="if(event.key==='Enter'){event.preventDefault();roundsCbcAdd();}">
+            <input type="text" id="r-cbc-wbc" inputmode="decimal" placeholder="WBC" onkeydown="if(event.key==='Enter'){event.preventDefault();roundsCbcAdd();}">
+            <button type="button" class="btn btn-primary btn-sm" onclick="roundsCbcAdd()">＋ Add</button>
+          </div>
+        </div>
         <div class="form-group full">
           <label>New Lab Results</label>
-          <textarea id="r-labs" placeholder="New labs / imaging results..."></textarea>
+          <textarea id="r-labs" placeholder="New labs / imaging results..." oninput="roundsCbcRefresh()"></textarea>
         </div>
         <div class="form-group full">
           <div class="label-row"><label>New Orders</label><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="openDrugDbModal()" title="See, add or remove medicines in the drug list">📚 Drug list</button></div>
@@ -1887,6 +1921,24 @@ if ('serviceWorker' in navigator) {
 <datalist id="abx-names"></datalist>
 
 <!-- Start New Round Modal -->
+<div class="modal-overlay" id="cbc-board-modal">
+  <div class="modal" style="max-width:720px">
+    <div class="modal-header">
+      <div class="modal-title">🩸 CBC Board — Hct &amp; platelet</div>
+      <button class="modal-close" onclick="closeCbcBoard()">×</button>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:13px;color:var(--text2);margin-bottom:10px">Patients on serial CBC or with dengue. Type each result as it comes back; <strong>Enter</strong> saves and moves to the next patient. Results go straight to Lab Results, or into this round's notes if the patient's notes aren't charted yet.</div>
+      <div class="cbc-board-time"><label style="margin:0">Drawn at</label><input type="time" id="cbc-board-time"></div>
+      <div id="cbc-board-list"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeCbcBoard()">Close</button>
+      <button class="btn btn-primary" onclick="cbcBoardSaveAll()">✓ Save all typed</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="newround-modal">
   <div class="confirm-modal" style="max-width:460px">
     <div class="confirm-icon" style="background:var(--accent-dim);border-color:var(--accent)">🔄</div>
@@ -3347,6 +3399,10 @@ function sortLabsPending() {
 }
 
 function toggleLabPending(name) {
+  if (!currentLabsPending.includes(name) && cbcIsCbc(name) && currentLabsPending.some(cbcSerialFreq)) {
+    showToast('🩸 ' + currentLabsPending.find(cbcSerialFreq) + ' is already running — change its frequency on the pending chip');
+    return;
+  }
   if (currentLabsPending.includes(name)) { currentLabsPending = currentLabsPending.filter(n => n !== name); roundsLabOrdered(name, false); }
   else { currentLabsPending.push(name); sortLabsPending(); roundsLabOrdered(name, true); }
   renderLabsPicker();
@@ -3364,11 +3420,18 @@ function initRoundsLabOrders() {
     .find(l => items(l).length && items(l).every(n => currentLabsPending.includes(n))) || '';
   roundsLabLine = line;
   roundsNewLabs = line ? items(line) : [];
+  roundsCbcOrig = currentLabsPending.find(n => cbcSerialFreq(n) || cbcIsCbc(n)) || '';
+  roundsCbcOrderLine = '';
+  ['r-cbc-hct', 'r-cbc-plt', 'r-cbc-wbc', 'r-cbc-time'].forEach(id => { const e = document.getElementById(id); if (e) e.value = ''; });
+  roundsCbcRefresh();
 }
 function roundsLabOrdered(name, on) {
   if (labsPickerTarget !== 'r') return;
   if (on) { if (!roundsNewLabs.includes(name)) roundsNewLabs.push(name); }
   else { if (!roundsNewLabs.includes(name)) return; roundsNewLabs = roundsNewLabs.filter(n => n !== name); }
+  writeRoundsLabLine();
+}
+function writeRoundsLabLine() {
   const el = document.getElementById('r-orders');
   const newLine = roundsNewLabs.join(', ');
   const lines = el.value.split('\n');
@@ -3392,11 +3455,14 @@ async function addCustomLabFromSearch() {
   const res = name.match(/^([^:]+?)\s*:\s*(\S.*)$/);
   if (res) {
     // a result typed into the search box — file it under results, and the lab is no longer pending
-    const lab = currentLabsPending.find(n => n.toLowerCase() === res[1].toLowerCase()) || res[1];
+    const lab = currentLabsPending.find(n => n.toLowerCase() === res[1].toLowerCase())
+      || (cbcIsCbc(res[1]) && currentLabsPending.find(cbcSerialFreq)) || res[1];
     const resultsField = labsField('labs');
-    const line = lab + ': ' + res[2];
+    const serial = cbcSerialFreq(lab);
+    const line = (serial ? 'CBC' : lab) + ': ' + res[2];
     resultsField.value = resultsField.value.trim() ? resultsField.value.trim() + '\n' + line : line;
-    currentLabsPending = currentLabsPending.filter(n => n !== lab);
+    if (!serial) currentLabsPending = currentLabsPending.filter(n => n !== lab);
+    if (labsPickerTarget === 'r') roundsCbcRefresh();
     if (labsPickerTarget === 'f' && document.getElementById('f-labs').style.display === 'none') toggleLabsResults();
     if (el) el.value = '';
     renderLabsPicker(); renderLabsPendingList();
@@ -3408,7 +3474,7 @@ async function addCustomLabFromSearch() {
   if (el) el.value = '';
   renderLabsPicker();
   renderLabsPendingList();
-  if (!exists) {
+  if (!exists && !cbcSerialFreq(name)) {
     try {
       await db.ref('commonLabs').push(name);
       commonLabsList.push(name);
@@ -3422,7 +3488,7 @@ function renderLabsPendingList() {
   if (labsPickerTarget === 'o') opdSyncLabsSeq();
   const el = labsField('labs-pending-list');
   if (!el) return;
-  if (!currentLabsPending.length) { el.innerHTML = '<div style="font-size:12px;color:var(--text3);font-style:italic">No labs pending.</div>'; return; }
+  if (!currentLabsPending.length) { el.innerHTML = '<div style="font-size:12px;color:var(--text3);font-style:italic">No labs pending.</div>'; if (labsPickerTarget === 'r') roundsCbcRefresh(); return; }
   el.innerHTML = currentLabsPending.map(n => {
     if (labsResultDraftFor === n) {
       return `<div class="lab-pending-chip resulting" data-lab="${esc(n)}">
@@ -3432,6 +3498,17 @@ function renderLabsPendingList() {
         <button type="button" class="btn btn-outline btn-sm" onclick="cancelLabResult()">✕</button>
       </div>`;
     }
+    const freq = cbcSerialFreq(n);
+    if (freq || cbcIsCbc(n)) {
+      const opts = ['', ...CBC_FREQS].map(f => `<option value="${f}"${f === (freq || '') ? ' selected' : ''}>${f ? f : 'once'}</option>`).join('');
+      const today = freq && labsPickerTarget === 'r' ? cbcDoneTodayText(roundsCbcPoints(), freq) : '';
+      return `<div class="lab-pending-chip${freq ? ' cbc-serial' : ''}" data-lab="${esc(n)}">
+      <span>${freq ? '🩸 ' : ''}${esc(n)}${today ? ` <span class="cbc-today">${esc(today)}</span>` : ''}</span>
+      <select class="cbc-freq" title="Serial CBC: how often" onchange="cbcSetFreq(this.closest('[data-lab]').dataset.lab, this.value)">${opts}</select>
+      <button type="button" class="btn btn-outline btn-sm" title="Enter result" onclick="${freq && labsPickerTarget === 'r' ? 'roundsCbcFocus()' : "promptLabResult(this.closest('[data-lab]').dataset.lab)"}">✓ Result in</button>
+      <button type="button" class="btn btn-outline btn-sm" title="${freq ? 'Stop CBC monitoring' : 'Remove from pending'}" onclick="removeLabPending(this.closest('[data-lab]').dataset.lab)">✕</button>
+    </div>`;
+    }
     return `<div class="lab-pending-chip" data-lab="${esc(n)}">
       <span>${esc(n)}</span>
       <button type="button" class="btn btn-outline btn-sm" title="Enter result" onclick="promptLabResult(this.closest('[data-lab]').dataset.lab)">✓ Result in</button>
@@ -3439,6 +3516,7 @@ function renderLabsPendingList() {
     </div>`;
   }).join('');
   if (labsResultDraftFor) setTimeout(() => document.getElementById('lab-result-input')?.focus(), 0);
+  if (labsPickerTarget === 'r') roundsCbcRefresh();
 }
 
 function promptLabResult(name) { labsResultDraftFor = name; renderLabsPendingList(); }
@@ -3448,9 +3526,11 @@ function confirmLabResult(name) {
   const val = (input?.value || '').trim();
   if (!val) { cancelLabResult(); return; }
   const resultsField = labsField('labs');
-  const line = name + ': ' + val;
+  const serial = cbcSerialFreq(name);
+  const line = (serial ? 'CBC' : name) + ': ' + val;
   resultsField.value = resultsField.value.trim() ? resultsField.value.trim() + '\n' + line : line;
-  currentLabsPending = currentLabsPending.filter(n => n !== name);
+  // a serial CBC is a standing order: it stays pending after each result
+  if (!serial) currentLabsPending = currentLabsPending.filter(n => n !== name);
   labsResultDraftFor = null;
   // Admit form keeps Lab Results collapsed until there's something to show
   if (labsPickerTarget === 'f' && document.getElementById('f-labs').style.display === 'none') toggleLabsResults();
@@ -3459,6 +3539,9 @@ function confirmLabResult(name) {
   showToast("✓ Result added below — don't forget to Save");
 }
 function removeLabPending(name) {
+  // stopping a serial CBC that was running before this round writes the order to stop it
+  if (labsPickerTarget === 'r' && cbcSerialFreq(name) && !roundsNewLabs.includes(name)) roundsAddOrderLine('Discontinue CBC monitoring');
+  if (labsPickerTarget === 'r') roundsLabOrdered(name, false);
   currentLabsPending = currentLabsPending.filter(n => n !== name);
   renderLabsPicker();
   renderLabsPendingList();
@@ -3466,6 +3549,266 @@ function removeLabPending(name) {
 function syncLabsOrderedField() {
   const f = labsField('labsOrdered');
   if (f) f.value = currentLabsPending.join(', ');
+}
+
+/* ===== SERIAL CBC — dengue hematocrit / platelet monitoring =====
+   A CBC can be a standing order ("CBC BID"): its pending chip has a frequency picker (once / OD / BID /
+   TID / q6h) and it stays pending after each result, showing how many came back today. Results go into
+   Lab Results as "CBC (6 AM): Hct 47.4, Plt 79", and anything typed by hand with Hct / Plt in it
+   ("CBC: Hct 47.4, Plt 79") is read back into a trend shown on the cards, in rounds and on the CBC board. */
+const CBC_FREQS = ['OD', 'BID', 'TID', 'q6h'];
+const CBC_PER_DAY = { OD: 1, BID: 2, TID: 3, q6h: 4 };
+// warning flags: Hct up 20% or more from the first value; platelets under 100 / 50 / 20 (x10⁹/L)
+const CBC_HCT_RISE = 0.20, CBC_PLT_WARN = 100, CBC_PLT_BAD = 50, CBC_PLT_CRIT = 20;
+function cbcIsCbc(name) { return /^\s*(cbc|complete blood count)\s*$/i.test(String(name || '')); }
+// "CBC BID" → 'BID' ("Serial CBC q6", "CBC monitoring TID" too); '' for anything else
+function cbcSerialFreq(name) {
+  const m = /^\s*(?:serial\s+)?cbc(?:\s+monitoring)?\s+(od|bid|tid|q\s*6\s*h?)\s*$/i.exec(String(name || ''));
+  if (!m) return '';
+  const f = m[1].toLowerCase().replace(/\s+/g, '');
+  return f.startsWith('q') ? 'q6h' : f.toUpperCase();
+}
+// the patient's running serial CBC chip ('' if none) — this round's pending list while uncharted
+function cbcPendingOf(p) {
+  if (!p) return '';
+  const pend = p.round?.status === 'pending' ? p.round.pending?.labsPending : null;
+  const list = pend || p.labsPending || parseLabsOrderedFallback(p.labsOrdered);
+  return (list || []).find(cbcSerialFreq) || '';
+}
+function cbcIsDengue(p) { return /dengue|\bdhf\b|\bdss\b/i.test([p?.dx, p?.admDx].join(' ')); }
+
+const CBC_MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+const CBC_HCT_RE = /\b(?:hct|hematocrit|haematocrit)\s*(?:of|is|=|:|-)?\s*(\d+(?:\.\d+)?)/i;
+const CBC_PLT_RE = /\b(?:plt|platelets?)(?:\s*(?:count|ct|c))?\s*(?:of|is|=|:|-)?\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)/i;
+const CBC_WBC_RE = /\bwbc\s*(?:of|is|=|:|-)?\s*(\d+(?:\.\d+)?)/i;
+const CBC_TIME_RE = /\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\b\.?/i;
+// Hct written as 0.474 is read as 47.4; platelets written as 79,000 are read as 79
+function cbcHct(v) { return v > 0 && v < 1 ? Math.round(v * 1000) / 10 : v; }
+function cbcPlt(v) { return v >= 2000 ? Math.round(v / 1000) : v; }
+// "Dec 23, 07:15 PM" (the rounds stamp) → a time; the year is the one that isn't in the future
+function cbcStampTs(st, fallback) {
+  const m = /^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,?\s*(\d{1,2}):(\d{2})\s*([AP])\.?M\.?)?/i.exec(String(st || '').trim());
+  if (!m) return fallback;
+  const mi = CBC_MONTHS.indexOf(m[1].toLowerCase()); if (mi < 0) return fallback;
+  let h = m[3] ? (+m[3] % 12) + (/p/i.test(m[5]) ? 12 : 0) : 0;
+  const now = new Date();
+  let d = new Date(now.getFullYear(), mi, +m[2], h, m[4] ? +m[4] : 0);
+  if (d.getTime() > now.getTime() + 2 * 864e5) d = new Date(now.getFullYear() - 1, mi, +m[2], h, m[4] ? +m[4] : 0);
+  return { ts: d.getTime(), timed: !!m[3] };
+}
+// every Hct / Plt reading in one piece of Lab Results text; `at` = when it was written
+function cbcReadText(text, at, out) {
+  String(text || '').split(/\n|;/).forEach(seg => {
+    const h = CBC_HCT_RE.exec(seg), pl = CBC_PLT_RE.exec(seg);
+    if (!h && !pl) return;
+    let ts = at.ts;
+    const tm = CBC_TIME_RE.exec(seg);
+    if (tm) {
+      // the time the blood was drawn, written in the line ("CBC (6 AM): ..."), on the day it was written
+      const d = new Date(at.ts);
+      d.setHours((+tm[1] % 12) + (/p/i.test(tm[3]) ? 12 : 0), tm[2] ? +tm[2] : 0, 0, 0);
+      if (at.timed && d.getTime() > at.ts + 15 * 60000) d.setDate(d.getDate() - 1);   // drawn before midnight, written after
+      ts = d.getTime();
+    }
+    const w = CBC_WBC_RE.exec(seg);
+    out.push({ ts, hct: h ? cbcHct(parseFloat(h[1])) : null, plt: pl ? cbcPlt(parseFloat(pl[1].replace(/,/g, ''))) : null,
+      wbc: w ? parseFloat(w[1]) : null, timed: !!tm || at.timed });
+  });
+}
+// the patient's CBC readings, oldest first: the charted Lab Results log, then this round's lab results
+// (pendingLabs overrides them — the rounds modal passes what is typed in its box right now)
+function cbcSeries(p, pendingLabs) {
+  const out = [];
+  const admit = p?.date ? new Date(p.date + 'T00:00:00').getTime() : Date.now();
+  const log = String(p?.labs || '').trim();
+  if (log) log.split(/\n(?=— )/).forEach(entry => {
+    const m = /^—\s*([A-Za-z]{3,}\.?\s+\d{1,2}(?:,?\s*\d{1,2}:\d{2}\s*[AP]\.?M\.?)?)\s*:\s*([\s\S]*)$/i.exec(entry);
+    if (m) cbcReadText(m[2], cbcStampTs(m[1], { ts: admit, timed: false }), out);
+    else cbcReadText(entry, { ts: admit, timed: false }, out);
+  });
+  const pend = pendingLabs != null ? pendingLabs : (p?.round?.status === 'pending' ? p.round.pending?.labs : '');
+  if (String(pend || '').trim()) cbcReadText(pend, { ts: (pendingLabs == null && p.round?.visitedAt) || Date.now(), timed: true }, out);
+  const seen = new Set();
+  return out.filter(x => { const k = x.ts + '|' + x.hct + '|' + x.plt; if (seen.has(k)) return false; seen.add(k); return true; })
+    .sort((a, b) => a.ts - b.ts);
+}
+function cbcFmt(v) { return v == null ? '' : String(Math.round(v * 10) / 10); }
+function cbcWhen(ts) {
+  const d = new Date(ts), today = localISO() === localISO(d);
+  const t = d.toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' });
+  return today ? t : d.toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }) + ' ' + t;
+}
+function cbcDoneTodayText(pts, freq) {
+  const n = (pts || []).filter(x => localISO(new Date(x.ts)) === localISO()).length;
+  return `${n}/${CBC_PER_DAY[freq] || 1} today`;
+}
+// trend lines + warning flags from a series
+function cbcTrend(pts) {
+  const H = pts.filter(x => x.hct != null), P = pts.filter(x => x.plt != null);
+  const chain = (arr, k) => (arr.length > 5 ? '… ' : '') + arr.slice(-5).map(x => cbcFmt(x[k])).join(' → ');
+  const flags = [];
+  let hct = '', plt = '';
+  if (H.length) {
+    const base = H[0].hct, last = H[H.length - 1].hct, rise = base ? (last - base) / base : 0;
+    hct = 'Hct ' + chain(H, 'hct') + (H.length > 1 ? ` (${rise >= 0 ? '+' : ''}${Math.round(rise * 100)}%)` : '');
+    if (H.length > 1 && rise >= CBC_HCT_RISE) flags.push(['bad', `Hct ↑${Math.round(rise * 100)}% from first`]);
+  }
+  if (P.length) {
+    plt = 'Plt ' + chain(P, 'plt');
+    const last = P[P.length - 1].plt;
+    if (last < CBC_PLT_CRIT) flags.push(['crit', 'Plt <' + CBC_PLT_CRIT]);
+    else if (last < CBC_PLT_BAD) flags.push(['bad', 'Plt <' + CBC_PLT_BAD]);
+    else if (last < CBC_PLT_WARN) flags.push(['warn', 'Plt <' + CBC_PLT_WARN]);
+  }
+  return { hct, plt, flags, last: pts[pts.length - 1] };
+}
+function cbcTrendHTML(pts, freq) {
+  const t = cbcTrend(pts);
+  const meta = [freq ? 'CBC ' + freq + ' · ' + cbcDoneTodayText(pts, freq) : '', t.last ? 'last ' + cbcWhen(t.last.ts) : ''].filter(Boolean).join(' · ');
+  return (t.hct ? `<span class="cbc-line">${esc(t.hct)}</span>` : '') + (t.plt ? `<span class="cbc-line">${esc(t.plt)}</span>` : '')
+    + (t.flags.length || meta ? `<span class="cbc-meta">${t.flags.map(([c, x]) => `<span class="cbc-flag ${c}">⚠ ${esc(x)}</span>`).join('')}${meta ? `<span>${esc(meta)}</span>` : ''}</span>` : '');
+}
+// census / rounds card row: patients on a serial CBC, with dengue, or with 2+ readings
+function cbcRowHTML(p) {
+  let pts = [], freq = '';
+  try { pts = cbcSeries(p); freq = cbcSerialFreq(cbcPendingOf(p)); } catch (e) { return ''; }
+  if (!freq && !(pts.length && (cbcIsDengue(p) || pts.length >= 2))) return '';
+  return `<div class="card-field"><span class="field-label">CBC</span><span class="field-value cbc-trend">${cbcTrendHTML(pts, freq) || '<span class="cbc-meta"><span>no result yet</span></span>'}</span></div>`;
+}
+// "CBC (6 AM): Hct 47.4, Plt 79, WBC 5.2" from the quick boxes (time "HH:MM" from a time input)
+function cbcLine(time, hct, plt, wbc) {
+  let when = '';
+  const m = /^(\d{1,2}):(\d{2})/.exec(time || '');
+  if (m) { const h = +m[1]; when = ` (${(h % 12) || 12}${m[2] !== '00' ? ':' + m[2] : ''} ${h < 12 ? 'AM' : 'PM'})`; }
+  return 'CBC' + when + ': ' + [hct && 'Hct ' + hct, plt && 'Plt ' + plt, wbc && 'WBC ' + wbc].filter(Boolean).join(', ');
+}
+function cbcNowHHMM() { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+function cbcCleanNum(v) { v = String(v || '').trim().replace(/[^\d.,]/g, ''); return v; }
+
+// --- rounds modal: frequency changes write their order; the quick Hct / Plt boxes ---
+let roundsCbcOrig = '', roundsCbcOrderLine = '';
+function roundsAddOrderLine(line) {
+  const el = document.getElementById('r-orders');
+  const lines = el.value.split('\n');
+  const at = roundsCbcOrderLine ? lines.indexOf(roundsCbcOrderLine) : -1;
+  if (at >= 0) { if (line) lines[at] = line; else lines.splice(at, 1); }
+  else if (line && !lines.includes(line)) { while (lines.length && !lines[lines.length - 1].trim()) lines.pop(); lines.push(line); }
+  el.value = lines.join('\n').replace(/^\n+/, '');
+  roundsCbcOrderLine = line;
+  updateMedsPreview('r-orders', 'r-orders-preview');
+}
+function cbcSetFreq(oldName, f) {
+  const nn = f ? 'CBC ' + f : 'CBC';
+  if (nn === oldName) return;
+  currentLabsPending = currentLabsPending.map(n => n === oldName ? nn : n);
+  if (labsPickerTarget === 'r') {
+    if (roundsNewLabs.includes(oldName)) { roundsNewLabs = roundsNewLabs.map(n => n === oldName ? nn : n); writeRoundsLabLine(); }
+    else if (nn === roundsCbcOrig) roundsAddOrderLine('');           // back to what was running: no order needed
+    else if (f) roundsAddOrderLine(cbcSerialFreq(roundsCbcOrig) ? 'Shift CBC monitoring to ' + f : 'CBC ' + f);
+    else roundsAddOrderLine('');
+  }
+  sortLabsPending(); renderLabsPicker(); renderLabsPendingList();
+}
+function roundsCbcPoints() {
+  const p = patients[document.getElementById('rounds-id').value];
+  return p ? cbcSeries(p, document.getElementById('r-labs').value) : [];
+}
+function roundsCbcRefresh() {
+  const box = document.getElementById('r-cbc-box'); if (!box) return;
+  const p = patients[document.getElementById('rounds-id').value];
+  const freq = cbcSerialFreq(currentLabsPending.find(cbcSerialFreq) || '');
+  const pts = p ? roundsCbcPoints() : [];
+  const show = !!p && (!!freq || /dengue|\bdhf\b|\bdss\b/i.test(document.getElementById('r-dx').value) || cbcIsDengue(p) || pts.length >= 2);
+  box.style.display = show ? '' : 'none';
+  if (!show) return;
+  document.getElementById('r-cbc-trend').innerHTML = cbcTrendHTML(pts, freq) || '<span class="cbc-meta"><span>No Hct / Plt result yet</span></span>';
+  const t = document.getElementById('r-cbc-time');
+  if (!t.value) t.value = cbcNowHHMM();
+}
+function roundsCbcFocus() {
+  roundsCbcRefresh();
+  const box = document.getElementById('r-cbc-box');
+  box.style.display = '';
+  box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  setTimeout(() => document.getElementById('r-cbc-hct').focus(), 50);
+}
+function roundsCbcAdd() {
+  const g = id => document.getElementById(id);
+  const hct = cbcCleanNum(g('r-cbc-hct').value), plt = cbcCleanNum(g('r-cbc-plt').value), wbc = cbcCleanNum(g('r-cbc-wbc').value);
+  if (!hct && !plt) { showToast('⚠️ Type the Hct or the platelet count first'); g('r-cbc-hct').focus(); return; }
+  const el = g('r-labs'), line = cbcLine(g('r-cbc-time').value, hct, plt, wbc);
+  el.value = el.value.trim() ? el.value.trim() + '\n' + line : line;
+  ['r-cbc-hct', 'r-cbc-plt', 'r-cbc-wbc', 'r-cbc-time'].forEach(id => { g(id).value = ''; });
+  renderLabsPendingList();   // the chip's "n/2 today" and the trend
+  showToast("✓ " + line + " — added to New Lab Results, don't forget to Save");
+}
+
+// --- CBC board: every patient on serial CBC / with dengue, results typed one after another ---
+function cbcBoardPatients() {
+  const wo = Object.fromEntries(WARDS.map((w, i) => [w.key, i]));
+  return Object.entries(patients).map(([id, p]) => ({ ...p, id }))
+    .filter(p => cbcPendingOf(p) || cbcIsDengue(p))
+    .sort((a, b) => (wo[a.ward] ?? 99) - (wo[b.ward] ?? 99) || (a.room || '').localeCompare(b.room || ''));
+}
+function cbcBoardRowInner(p) {
+  const freq = cbcSerialFreq(cbcPendingOf(p));
+  let pts = []; try { pts = cbcSeries(p); } catch (e) {}
+  return `<div class="cbc-board-who"><strong>${esc(p.name || 'Unknown')}</strong><span>${esc([p.room, wardMap[p.ward]?.label].filter(Boolean).join(' · '))}</span>${freq ? '' : '<span class="cbc-meta"><span>no serial CBC ordered</span></span>'}</div>
+    <div class="cbc-trend">${cbcTrendHTML(pts, freq) || '<span class="cbc-meta"><span>No Hct / Plt result yet</span></span>'}</div>`;
+}
+function openCbcBoard() {
+  const list = cbcBoardPatients();
+  document.getElementById('cbc-board-time').value = cbcNowHHMM();
+  document.getElementById('cbc-board-list').innerHTML = !list.length
+    ? '<div class="empty-state" style="padding:24px"><div class="empty-title">No patients on serial CBC or with dengue</div><div style="font-size:13px;color:var(--text3)">Order a CBC and pick OD / BID / TID / q6h on its pending chip.</div></div>'
+    : list.map(p => `<div class="cbc-board-row" data-id="${esc(p.id)}">
+      <div class="cbc-board-info">${cbcBoardRowInner(p)}</div>
+      <div class="cbc-board-inputs">
+        <input type="text" class="cbc-hct" inputmode="decimal" placeholder="Hct" onkeydown="cbcBoardKey(event,this)">
+        <input type="text" class="cbc-plt" inputmode="decimal" placeholder="Plt" onkeydown="cbcBoardKey(event,this)">
+        <input type="text" class="cbc-wbc" inputmode="decimal" placeholder="WBC" onkeydown="cbcBoardKey(event,this)">
+        <button type="button" class="btn btn-primary btn-sm" onclick="cbcBoardSave(this.closest('[data-id]').dataset.id)">✓ Save</button>
+      </div>
+    </div>`).join('');
+  document.getElementById('cbc-board-modal').classList.add('open');
+  setTimeout(() => document.querySelector('#cbc-board-list .cbc-hct')?.focus(), 50);
+}
+function closeCbcBoard() {
+  const typed = [...document.querySelectorAll('#cbc-board-list input')].some(i => i.value.trim());
+  if (typed && !confirm('Some results are typed but not saved. Close anyway?')) return;
+  document.getElementById('cbc-board-modal').classList.remove('open');
+}
+// Enter: Hct → Plt; Plt / WBC → save this patient and go to the next one's Hct
+function cbcBoardKey(e, el) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const row = el.closest('[data-id]');
+  if (el.classList.contains('cbc-hct')) { row.querySelector('.cbc-plt').focus(); return; }
+  const next = row.nextElementSibling;
+  cbcBoardSave(row.dataset.id).then(() => next?.querySelector('.cbc-hct')?.focus());
+}
+async function cbcBoardSave(id, quiet) {
+  const row = document.querySelector(`#cbc-board-list [data-id="${CSS.escape(id)}"]`); if (!row) return false;
+  const v = c => cbcCleanNum(row.querySelector(c).value);
+  const hct = v('.cbc-hct'), plt = v('.cbc-plt'), wbc = v('.cbc-wbc');
+  if (!hct && !plt) { if (!quiet && (row.querySelector('.cbc-wbc').value.trim())) showToast('⚠️ Type the Hct or the platelet count first'); return false; }
+  const p = patients[id]; if (!p) { showToast('⚠️ Not saved — this patient is no longer on the census'); return false; }
+  const line = cbcLine(document.getElementById('cbc-board-time').value, hct, plt, wbc);
+  // still-uncharted round notes: the result joins them (charted with the rest); otherwise straight into Lab Results
+  const pend = p.round?.status === 'pending' ? p.round.pending || {} : null;
+  const upd = pend ? { 'round/pending/labs': (pend.labs || '').trim() ? pend.labs.trim() + '\n' + line : line }
+                   : { labs: appendStamped(p.labs, line) };
+  if (!(await updateLivePatient(id, upd))) return false;
+  row.querySelectorAll('input').forEach(i => { i.value = ''; });
+  row.querySelector('.cbc-board-info').innerHTML = cbcBoardRowInner({ ...applyUpd(p, upd), id });
+  row.classList.add('saved');
+  if (!quiet) showToast('✓ ' + (p.name || 'Patient') + ': ' + line + (pend ? ' — added to this round\'s notes' : ' — saved to Lab Results') + (dbOnline ? '' : ' (on this phone — sends when online)'));
+  return true;
+}
+async function cbcBoardSaveAll() {
+  let n = 0;
+  for (const row of document.querySelectorAll('#cbc-board-list [data-id]')) if (await cbcBoardSave(row.dataset.id, true)) n++;
+  showToast(n ? `✓ Saved CBC results for ${n} patient${n !== 1 ? 's' : ''}` + (dbOnline ? '' : ' (on this phone — sends when online)') : '⚠️ No results typed');
 }
 
 /* ===== ICD-10 DIAGNOSIS PICKER — curated, growable list (like commonLabs) attached to every
@@ -7821,7 +8164,7 @@ function dietIvfWtRowsHTML(p) {
   const ivfRow = !ivf ? '' : p.round?.ivfSet != null && ivf === p.round.ivfSet.trim()
     ? `<div class="card-field"><span class="field-label">IVF</span><span class="field-value"><span class="fresh-chart" title="Changed in this round's orders${p.round.ivfBefore ? ' — was: ' + esc(p.round.ivfBefore) : ''}">${esc(ivf)}</span>${noteHTML}</span></div>`
     : `<div class="card-field"><span class="field-label">IVF</span><span class="field-value">${esc(ivf)}${noteHTML}</span></div>`;
-  return row('Diet', (p.diet||'').trim()) + ivfRow + row('Wt', p.weight ? p.weight + ' kg' : '');
+  return row('Diet', (p.diet||'').trim()) + ivfRow + row('Wt', p.weight ? p.weight + ' kg' : '') + cbcRowHTML(p);
 }
 
 /* ===== FILTER ===== */
