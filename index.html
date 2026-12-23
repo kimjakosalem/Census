@@ -1776,6 +1776,20 @@ if ('serviceWorker' in navigator) {
     <div class="modal-body">
       <input type="hidden" id="rounds-id">
       <div class="form-grid" style="margin-bottom:14px">
+        <div class="form-group full">
+          <label>Patient Name</label>
+          <input type="text" id="r-name" placeholder="Last, First MI" autocomplete="off" oninput="autoSpaceCommas(this)">
+        </div>
+        <div class="form-group">
+          <label>Age</label>
+          <div style="display:flex;gap:6px">
+            <input type="number" id="r-age" placeholder="e.g. 34" min="0" max="150" style="flex:1">
+            <select id="r-age-unit" style="flex:0 0 auto">
+              <option value="yrs">yrs</option>
+              <option value="mo">mos</option>
+            </select>
+          </div>
+        </div>
         <div class="form-group">
           <label>Ward</label>
           <select id="r-ward"></select>
@@ -1792,7 +1806,7 @@ if ('serviceWorker' in navigator) {
           </label>
         </div>
       </div>
-      <div style="font-size:13px;color:var(--text2);margin-bottom:14px">Ward and bed save straight to the record. Add today's new findings. They stay as <strong style="color:#fbbf24">pending</strong> until you mark the patient charted — then they merge into the record with a date stamp.</div>
+      <div style="font-size:13px;color:var(--text2);margin-bottom:14px">Name, age, ward and bed save straight to the record. Add today's new findings. They stay as <strong style="color:#fbbf24">pending</strong> until you mark the patient charted — then they merge into the record with a date stamp.</div>
       <div class="form-grid">
         <div class="form-group full">
           <label>New Symptoms <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3)">— S: what the patient reports</span></label>
@@ -4029,6 +4043,9 @@ function openRoundsModal(id) {
   wsel.innerHTML = WARDS.map(w => `<option value="${w.key}">${w.label}</option>`).join('');
   wsel.value = p.ward || '';
   document.getElementById('r-room').value = p.room || '';
+  document.getElementById('r-name').value = p.name || '';
+  document.getElementById('r-age').value = p.age ?? '';
+  document.getElementById('r-age-unit').value = p.ageUnit || 'yrs';
   document.getElementById('r-priority').checked = !!p.priority;
   document.getElementById('r-mgh').checked = !!p.mgh;
   roundsMghBlock = [];
@@ -7115,6 +7132,15 @@ async function saveRoundsNotes() {
   const newWard = document.getElementById('r-ward').value;
   const newRoom = document.getElementById('r-room').value.trim();
   const moved = {};
+  // name and age fixes (a misspelled name, an age typed wrong at admission) are record facts too
+  // (an untouched name is left exactly as it was, so saving never re-cases an old name)
+  const rawName = document.getElementById('r-name').value.trim();
+  if (!rawName) { alert('Patient name is required.'); return; }
+  if (rawName !== (p.name || '').trim()) moved.name = formatName(rawName);
+  const newAge = document.getElementById('r-age').value.trim();
+  const newAgeUnit = document.getElementById('r-age-unit').value;
+  if (newAge !== String(p.age ?? '')) moved.age = newAge;
+  if (newAgeUnit !== (p.ageUnit || 'yrs')) moved.ageUnit = newAgeUnit;
   if (newWard && newWard !== p.ward) moved.ward = newWard;
   if (newRoom !== (p.room||'')) moved.room = newRoom;
   // Priority and MGH are the same kind of thing — a live flag on the patient, not a note to be
