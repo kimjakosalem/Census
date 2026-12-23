@@ -133,6 +133,7 @@ if ('serviceWorker' in navigator) {
   .card-field{font-size:13px;color:var(--text2);margin-bottom:5px;display:flex;gap:8px}
   .field-label{font-weight:700;color:var(--text3);min-width:50px;font-size:10px;text-transform:uppercase;letter-spacing:.4px;padding-top:2px;flex-shrink:0}
   .field-value{flex:1;word-break:break-word;line-height:1.45;color:var(--text2);white-space:pre-line}
+  .ivf-run-note{display:block;font-size:.85em;opacity:.75;white-space:normal}
   .card-actions{display:flex;gap:6px;margin-top:12px;border-top:1px solid var(--border);padding-top:10px;align-items:center;flex-wrap:wrap}
   .days-badge{font-size:11px;color:var(--text3);margin-left:auto;font-family:'DM Mono',monospace}
 
@@ -2743,16 +2744,49 @@ const IVF_RATE_LEAD = /^((?:please\s+|kindly\s+)?(?:increase|decrease|regulate|r
 const IVF_RATE_CC_KG_HR = [5, 4, 3];
 // a written line that only sets an IV fluid rate — never learned as a medicine, never offered as one
 const IVF_RATE_LINE = /\b(?:ivf|iv\s*fluids?|kvo)\b|\d\s*(?:u|µ|mc|micro)?\s*gtts?\s*\/?\s*min|cc\s*\/\s*kg\s*\/\s*h/i;
-// this patient's weight-based rates: [{ cc, tag, sub }]
-function ivfWtRates(ctx, ccKgHr) {
-  const out = [], ped = ctx.ivfPed;
+// the weight IV fluids are dosed by (an adult over 120% of ideal → ideal) and the capped MR: { wt, wtNote, raw, cap, mr } or null
+function ivfDosing(ctx) {
+  const ped = ctx.ivfPed;
   let wt = ctx.wt, wtNote = '';
-  if (!wt) return out;
+  if (!wt) return null;
   if (!ped) {
     const ibw = ivfIBW(ctx.ht, ctx.sex);
     if (ibw && wt > 1.2 * ibw) { wtNote = ` (ideal body weight; actual ${wt} kg)`; wt = Math.round(ibw); }
   }
-  const cap = ped ? 100 : 120, raw = ivfMR(wt), mr = Math.min(cap, raw);
+  const cap = ped ? 100 : 120, raw = ivfMR(wt);
+  return { wt, wtNote, raw, cap, mr: Math.min(cap, raw) };
+}
+// the running IVF's rate in cc/hr: "PNSS 1 L at 35 gtts/min" → 140, "D5LR 1 L x 8 hrs" → 125; 0 when there's none (KVO, heplock)
+function ivfCcHr(ivf) {
+  const t = ivfRateSrc(ivf);
+  if (/\bkvo\b|heplock|hep lock|saline lock|heparin lock/.test(t)) return 0;
+  let m;
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:cc|ml)\s*\/\s*(?:h|hr|hour)\b/))) return +m[1];
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:ugtts?|µgtts?|mcgtts?|microgtts?|micro\s*gtts?)\s*\/?\s*min/))) return +m[1];
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*(?:gtts?|drops?)\s*\/?\s*min/))) return +m[1] * IVF_GTTS_DIV;
+  if ((m = t.match(/\b(?:to run (?:for )?|for |x\s*)(\d+(?:\.\d+)?)\s*(?:h|hrs?|hours?)(?![a-z])/))) {
+    const r = ivfParse(ivfBase(ivf) || String(ivf || ''));
+    return r && r.vol && +m[1] > 0 ? r.vol / +m[1] : 0;
+  }
+  return 0;
+}
+// what the running IVF works out to for this patient: "141 cc/hr · 3 cc/kg/hr · MR + 60%" ('' without a rate or weight)
+function ivfRunningNote(p) {
+  const ivf = String(p.ivf || '').trim();
+  if (!ivf) return '';
+  const cc = ivfCcHr(ivf), ctx = medPatientCtx(p), d = ivfDosing(ctx);
+  if (!(cc > 0) || !d) return '';
+  const r1 = v => String(Math.round(v * 10) / 10);
+  if (ctx.nb) return `${Math.round(cc)} cc/hr · ${Math.round(cc * 24 / d.wt)} cc/kg/day`;
+  const pct = Math.round((cc / d.mr - 1) * 10) * 10;   // to the nearest 10%
+  const mrTxt = pct === 0 ? 'MR' : pct > 0 ? `MR + ${pct}%` : `MR − ${-pct}%`;
+  return `${Math.round(cc)} cc/hr · ${r1(cc / d.wt)} cc/kg/hr · ${mrTxt}` + (d.wtNote ? ' (by ideal weight)' : '');
+}
+// this patient's weight-based rates: [{ cc, tag, sub }]
+function ivfWtRates(ctx, ccKgHr) {
+  const out = [], ped = ctx.ivfPed, d = ivfDosing(ctx);
+  if (!d) return out;
+  const { wt, wtNote, raw, cap, mr } = d;
   const mrWhy = `4-2-1 rule for ${wt} kg${wtNote} = ${Math.round(raw)} cc/hr` + (raw > cap ? ` → capped at ${cap} cc/hr (${ped ? '2.4' : '~3'} L/day max)` : '');
   const cckg = () => ccKgHr.forEach(c => out.push({ cc: c * wt, tag: `${c} cc/kg/hr`, sub: `${c} cc/kg/hr × ${wt} kg${wtNote}` }));
   const mrs = () => {
@@ -7781,9 +7815,12 @@ function dietIvfWtRowsHTML(p) {
   const row = (lbl, v) => v ? `<div class="card-field"><span class="field-label">${lbl}</span><span class="field-value">${esc(v)}</span></div>` : '';
   // an IVF changed in this round's New Orders is highlighted until the next New Round
   const ivf = (p.ivf||'').trim();
-  const ivfRow = ivf && p.round?.ivfSet != null && ivf === p.round.ivfSet.trim()
-    ? `<div class="card-field"><span class="field-label">IVF</span><span class="field-value"><span class="fresh-chart" title="Changed in this round's orders${p.round.ivfBefore ? ' — was: ' + esc(p.round.ivfBefore) : ''}">${esc(ivf)}</span></span></div>`
-    : row('IVF', ivf);
+  // the running rate worked out for this patient: "141 cc/hr · 3 cc/kg/hr · MR + 60%"
+  let note = ''; try { note = ivfRunningNote(p); } catch (e) {}
+  const noteHTML = note ? `<span class="ivf-run-note">${esc(note)}</span>` : '';
+  const ivfRow = !ivf ? '' : p.round?.ivfSet != null && ivf === p.round.ivfSet.trim()
+    ? `<div class="card-field"><span class="field-label">IVF</span><span class="field-value"><span class="fresh-chart" title="Changed in this round's orders${p.round.ivfBefore ? ' — was: ' + esc(p.round.ivfBefore) : ''}">${esc(ivf)}</span>${noteHTML}</span></div>`
+    : `<div class="card-field"><span class="field-label">IVF</span><span class="field-value">${esc(ivf)}${noteHTML}</span></div>`;
   return row('Diet', (p.diet||'').trim()) + ivfRow + row('Wt', p.weight ? p.weight + ' kg' : '');
 }
 
