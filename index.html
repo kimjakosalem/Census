@@ -307,7 +307,8 @@ if ('serviceWorker' in navigator) {
   .older-entries summary::-webkit-details-marker{display:none}
   .older-entries .when-open,.older-entries[open] .when-closed{display:none}
   .older-entries[open] .when-open{display:inline}
-  .older-entries[open]{color:var(--text3)}
+  /* a medicine order that was later stopped (D/C, Hold, Shift … to, Off, or stopped in the med tracker) */
+  .med-dc{color:var(--text3)}
   .abx-hint{font-size:11px;color:var(--text3);margin-top:4px}
   .abx-suggest:empty{display:none}
   .abx-suggest{margin-bottom:6px}
@@ -7685,25 +7686,77 @@ const LOG_FIELDS = ['ss','labs','meds','plan','remarks'];
 // highlighted until the next New Round, so it's easy to spot at endorsement.
 // A running log shows only its latest entry (or the whole highlighted charting); the older entries
 // fold into a "▸ N earlier" toggle so a long stay doesn't turn the card into the whole chart.
+// The lines of a meds log whose medicine was stopped later on: a later D/C / Hold / Stop / Off line or
+// "Shift X to Y" names it, or its med tracker course is stopped. → Set of line numbers in text.
+// Only these are greyed on the card; every other older entry keeps the normal colour.
+function medsDcLines(p, text) {
+  const dc = new Set(), active = new Map();   // drug key -> line numbers ordering it
+  const drop = clause => {
+    const low = expandMeds(clause).toLowerCase(), d = mghDrugOf(clause);
+    [...active.keys()].forEach(key => {
+      if ((d && d.key === key) || wordIndex(low, key) >= 0) { active.get(key).forEach(i => dc.add(i)); active.delete(key); }
+    });
+  };
+  const lines = String(text || '').split('\n');
+  let on = p.date || localISO();
+  lines.forEach((raw, i) => {
+    on = stampLineDate(raw) || on;
+    const line = mghCleanLine(raw); if (!line) return;
+    // a line can hold a stop and a start: "D/C Ampicillin, start Co-Amoxiclav"
+    const clauses = line.split(/;|,\s*(?=(?:hold|discontinue|d\/c|dc|stop|omit|no more|off|shift|change|switch|start|then)\b)/i);
+    const kept = [];
+    clauses.forEach(c => {
+      c = c.trim(); const low = c.toLowerCase(); if (!c) return;
+      // "Hold Amlodipine if SBP < 100" is a standing condition, not a stop
+      if (/^(hold|discontinue[ds]?|d\/c|dc|stop|omit|no more|off)\b/.test(low)) {
+        if (!/\b(if|when|for (?:sbp|bp|hr|rbs|cbg))\b/.test(low)) drop(c);
+        return;
+      }
+      const sw = c.match(/^(?:shift|change|switch)\b(.*?)\bto\b\s*(.*)$/i);
+      if (sw && mghDrugOf(sw[2])) { drop(sw[1]); kept.push(sw[2]); return; }
+      kept.push(c);
+    });
+    const order = kept[0] || '';
+    if (!order) return;
+    const d = mghDrugOf(order.replace(/^(?:start|give|add|resume|continue|cont\.?|then)\s+/i, ''));
+    if (!d) return;
+    // stopped in the med tracker: orders written up to the stop day are done
+    const course = mghCourseOf(p, d.gen);
+    if (course?.stop && on <= course.stop) { dc.add(i); return; }
+    if (!active.has(d.key)) active.set(d.key, []);
+    active.get(d.key).push(i);
+  });
+  return dc;
+}
 function cardFieldHTML(p, k, lbl, cls) {
   let v = (p[k]||'').trim(); if (!v) return '';
   const isLog = LOG_FIELDS.includes(k);
   if (isLog && !v.startsWith('— ')) v = '— ' + dayStamp(p.date) + ': ' + v;
+  // meds: grey only the orders that were stopped later; the rest of the log reads normally
+  let dc = null;
+  if (k === 'meds') { try { dc = medsDcLines(p, v); } catch (e) { dc = null; } }
+  // a piece of v starting at character `from` → escaped HTML, stopped orders wrapped in .med-dc
+  const show = (part, from) => {
+    const t = expandIfMeds(k, part);
+    if (!dc || !dc.size) return esc(t);
+    const first = (v.slice(0, from).match(/\n/g) || []).length;
+    return t.split('\n').map((ln, i) => dc.has(first + i) ? `<span class="med-dc">${esc(ln)}</span>` : esc(ln)).join('\n');
+  };
   const fresh = p.round?.status === 'charted' ? p.round.fresh?.[k] : null;
   let body;
-  if (fresh === true) body = `<span class="fresh-chart">${esc(expandIfMeds(k, v))}</span>`;
+  if (fresh === true) body = `<span class="fresh-chart">${show(v, 0)}</span>`;
   else {
     const freshTail = typeof fresh === 'string' && v.endsWith(fresh);
     // split point: where the highlighted charting starts, else the start of the last dated entry
     // (an entry runs until the next "— date:" line, so multi-line entries stay whole)
     const cut = freshTail ? v.length - fresh.length : isLog ? v.lastIndexOf('\n— ') + 1 : 0;
     const head = v.slice(0, cut).trim(), tail = v.slice(cut);
-    const tailHTML = freshTail ? `<span class="fresh-chart">${esc(expandIfMeds(k, tail))}</span>` : esc(expandIfMeds(k, tail));
+    const tailHTML = freshTail ? `<span class="fresh-chart">${show(tail, cut)}</span>` : show(tail, cut);
     if (!head) body = tailHTML;
-    else if (!isLog) body = esc(expandIfMeds(k, head)) + '\n' + tailHTML;
+    else if (!isLog) body = show(head, 0) + '\n' + tailHTML;
     else {
       const n = (head.match(/(^|\n)— /g) || []).length || 1;
-      body = `<details class="older-entries" onclick="event.stopPropagation()"><summary><span class="when-closed">▸ ${n} earlier entr${n === 1 ? 'y' : 'ies'}</span><span class="when-open">▾ Hide earlier</span></summary>${esc(expandIfMeds(k, head))}</details>${tailHTML}`;
+      body = `<details class="older-entries" onclick="event.stopPropagation()"><summary><span class="when-closed">▸ ${n} earlier entr${n === 1 ? 'y' : 'ies'}</span><span class="when-open">▾ Hide earlier</span></summary>${show(head, 0)}</details>${tailHTML}`;
     }
   }
   return `<div class="card-field${cls||''}"><span class="field-label">${lbl}</span><span class="field-value">${body}</span></div>`;
