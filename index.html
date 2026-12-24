@@ -3598,6 +3598,7 @@ function cbcStampTs(st, fallback) {
 }
 // every Hct / Plt reading in one piece of Lab Results text; `at` = when it was written
 function cbcReadText(text, at, out) {
+  const got = [];
   String(text || '').split(/\n|;/).forEach(seg => {
     const h = CBC_HCT_RE.exec(seg), pl = CBC_PLT_RE.exec(seg);
     if (!h && !pl) return;
@@ -3611,9 +3612,17 @@ function cbcReadText(text, at, out) {
       ts = d.getTime();
     }
     const w = CBC_WBC_RE.exec(seg);
-    out.push({ ts, hct: h ? cbcHct(parseFloat(h[1])) : null, plt: pl ? cbcPlt(parseFloat(pl[1].replace(/,/g, ''))) : null,
-      wbc: w ? parseFloat(w[1]) : null, timed: !!tm || at.timed });
+    got.push({ ts, hct: h ? cbcHct(parseFloat(h[1])) : null, plt: pl ? cbcPlt(parseFloat(pl[1].replace(/,/g, ''))) : null,
+      wbc: w ? parseFloat(w[1]) : null, timed: !!tm || at.timed, ownTime: !!tm });
   });
+  // a line with no drawn time of its own keeps the order it was written in: if a line below it has a
+  // time ("CBC: Plt 134" typed above "CBC (8:03 AM): Plt 178"), it was drawn before that one, not "now"
+  let nextTs = Infinity;
+  for (let i = got.length - 1; i >= 0; i--) {
+    if (!got[i].ownTime && got[i].ts >= nextTs) got[i].ts = nextTs - 60000;
+    nextTs = got[i].ts;
+  }
+  got.forEach(x => { delete x.ownTime; out.push(x); });
 }
 // the patient's CBC readings, oldest first: the charted Lab Results log, then this round's lab results
 // (pendingLabs overrides them — the rounds modal passes what is typed in its box right now)
