@@ -7708,7 +7708,9 @@ function medsDcLines(p, text) {
     clauses.forEach(c => {
       c = c.trim(); const low = c.toLowerCase(); if (!c) return;
       // "Hold Amlodipine if SBP < 100" is a standing condition, not a stop
-      if (/^(hold|discontinue[ds]?|d\/c|dc|stop|omit|no more|off)\b/.test(low)) {
+      // "Hold Ranitidine", "Ranitidine on hold", "Ranitidine held", "Ranitidine - hold", "Salbutamol discontinued"
+      if (/^(hold|discontinue[ds]?|d\/c|dc|stop|omit|no more|off)\b/.test(low)
+        || /\b(held|on hold|discontinued|stopped)\b/.test(low) || /[\s\-–—:]+(hold|d\/c|dc|stop)\s*[.!]*$/.test(low)) {
         if (!/\b(if|when|for (?:sbp|bp|hr|rbs|cbg))\b/.test(low)) drop(c);
         return;
       }
