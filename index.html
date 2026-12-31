@@ -1167,7 +1167,7 @@ if ('serviceWorker' in navigator) {
       <div class="form-grid" style="margin-bottom:14px">
         <div class="form-group full">
           <label>Full Name</label>
-          <input type="text" id="o-name" placeholder="Last name, First name M.I." autocomplete="off" oninput="opdNameInput()">
+          <input type="text" id="o-name" placeholder="Last name, First name M.I." autocomplete="off" oninput="autoSpaceCommas(this); opdNameInput()">
           <div id="opd-matches" class="opd-matches" style="display:none"></div>
         </div>
         <div class="form-group">
@@ -1504,7 +1504,7 @@ if ('serviceWorker' in navigator) {
       <div class="form-grid">
         <div class="form-group full">
           <label>Patient Name</label>
-          <input type="text" id="ae-name" placeholder="Last name, First name">
+          <input type="text" id="ae-name" placeholder="Last name, First name" oninput="autoSpaceCommas(this)">
         </div>
         <div class="form-group full">
           <label>Age</label>
@@ -7807,14 +7807,24 @@ function setConn(ok, txt) {
 /* ===== HELPERS ===== */
 function days(d, endTs) { if(!d)return 0; return Math.max(0,Math.floor(((endTs||Date.now())-new Date(d+'T00:00:00').getTime())/86400000)); }
 function titleCase(s) { return String(s||'').replace(/\w\S*/g, t => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase()); }
-function autoSpaceCommas(el) {
-  const pos = el.selectionStart;
-  const before = el.value.slice(0, pos);
-  const insertedBefore = (before.match(/,(?!\s)/g) || []).length;
-  el.value = el.value.replace(/,(?!\s)/g, ', ');
-  el.selectionStart = el.selectionEnd = pos + insertedBefore;
+// Names pasted from iHOMIS come as "Last, First, Middle": keep only the first comma
+// ("Last, First Middle") and put one space after it.
+function fixNameCommas(v) {
+  v = String(v || '');
+  const i = v.indexOf(',');
+  if (i < 0) return v;
+  return (v.slice(0, i + 1) + v.slice(i + 1).replace(/\s*,\s*/g, ' ')).replace(/,(?!\s)/g, ', ');
 }
-function formatName(s) { return titleCase(String(s||'').trim().replace(/,(?!\s)/g, ', ')); }
+function autoSpaceCommas(el) {
+  const v = el.value, fixed = fixNameCommas(v);
+  if (fixed === v) return;
+  const pos = el.selectionStart;
+  const atEnd = pos >= v.length;
+  el.value = fixed;
+  const np = atEnd ? fixed.length : Math.min(fixed.length, fixNameCommas(v.slice(0, pos)).length);
+  el.selectionStart = el.selectionEnd = np;
+}
+function formatName(s) { return titleCase(fixNameCommas(String(s||'').trim())); }
 function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function tr(s,n) { return s&&s.length>n?s.substring(0,n)+'…':s; }
 function fmtDate(d) { if(!d)return'—'; try{return new Date(d+'T00:00:00').toLocaleDateString('en-PH',{month:'short',day:'numeric',year:'numeric'})}catch{return d}; }
