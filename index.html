@@ -99,6 +99,15 @@ if ('serviceWorker' in navigator) {
   .search-box.has-text .clear-btn{display:inline-flex}
 
   .filter-tabs{display:flex;gap:5px;flex-wrap:wrap}
+  /* Rounds toolbar: wide search + actions on top, ward tabs and "show only" toggles grouped below */
+  .rounds-bar{display:flex;flex-direction:column;gap:10px;margin-bottom:16px}
+  .rounds-bar-row{display:flex;align-items:center;gap:10px 28px;flex-wrap:wrap}
+  .rounds-search-box{flex:1 1 420px;max-width:none;padding:8px 16px}
+  .rounds-search-box input{font-size:15px;padding:2px 0;height:auto}
+  .rounds-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+  .rounds-group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .rounds-group-label{font-size:10px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--text3);white-space:nowrap}
+  .rounds-toggles{display:flex;gap:6px;flex-wrap:wrap}
   .tab{padding:5px 12px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid var(--border);background:var(--surface);color:var(--text2);transition:all .15s;letter-spacing:.2px}
   .tab:hover{border-color:var(--border2);background:var(--surface2)}
   .tab.active{background:var(--accent);color:white;border-color:var(--accent);box-shadow:0 0 0 2px rgba(79,126,248,.2)}
@@ -446,7 +455,14 @@ if ('serviceWorker' in navigator) {
     .toolbar > div{flex:1 1 100%}
     .toolbar .filter-tabs{width:100%}
     .toolbar .btn-sm{padding:7px 11px}
-    #rounds-view .toolbar > .btn{width:100%;justify-content:center}
+    /* rounds toolbar on phones: search full width, then actions, ward tabs, toggles each on their own row */
+    .rounds-bar{gap:8px}
+    .rounds-search-box{flex:1 1 100%}
+    .rounds-actions{margin-left:0;width:100%}
+    .rounds-actions .btn,.rounds-toggles .btn{flex:1 1 0;justify-content:center;padding:7px 8px}
+    .rounds-group{width:100%}
+    .rounds-group-label{width:100%}
+    .rounds-toggles{width:100%}
     .btn{padding:8px 12px}
     main{padding:16px 12px}
     .modal-overlay{padding:10px}
@@ -664,31 +680,41 @@ if ('serviceWorker' in navigator) {
         <span>🩺 Rounds Mode</span>
         <span class="round-progress" id="round-progress"></span>
       </div>
-      <div class="toolbar">
-        <div style="display:flex;gap:10px;align-items:center;flex:1;flex-wrap:wrap">
-          <div class="search-box">
+      <div class="rounds-bar">
+        <div class="rounds-bar-row">
+          <div class="search-box rounds-search-box">
             <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" style="color:var(--text3);flex-shrink:0"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
             <input type="text" id="rounds-search" placeholder="Search name, bed, diagnosis..." oninput="onSearchInput('rounds-search',renderRounds)">
             <button type="button" class="clear-btn" title="Clear search" onclick="clearSearch('rounds-search',renderRounds)">×</button>
           </div>
-          <div class="filter-tabs">
-            <div class="tab active" data-w="all" onclick="setRoundsFilter('all',this)">All</div>
-            <div class="tab" data-w="Hallway" onclick="setRoundsFilter('Hallway',this)">Hallway</div>
-            <div class="tab" data-w="Pedia" onclick="setRoundsFilter('Pedia',this)">Pedia</div>
-            <div class="tab" data-w="Private" onclick="setRoundsFilter('Private',this)">Private</div>
-            <div class="tab" data-w="Male" onclick="setRoundsFilter('Male',this)">Male</div>
-            <div class="tab" data-w="Female" onclick="setRoundsFilter('Female',this)">Female</div>
-            <div class="tab" data-w="Annex" onclick="setRoundsFilter('Annex',this)">Annex</div>
-            <div class="tab" data-w="OBS" onclick="setRoundsFilter('OBS',this)">OBS</div>
-            <div class="tab" data-w="OB" onclick="setRoundsFilter('OB',this)">OB Ward</div>
+          <div class="rounds-actions">
+            <button class="btn btn-outline btn-sm" onclick="openCbcBoard()" title="Type Hct / platelet results for every patient on serial CBC or with dengue, one after another">🩸 CBC Board</button>
+            <button class="btn btn-outline btn-sm" onclick="startNewRound()">🔄 Start New Round</button>
           </div>
-          <button class="btn btn-outline btn-sm" id="uncharted-toggle" onclick="toggleUnchartedOnly()" title="Show only patients still pending, not yet marked Charted">🆕<span class="btn-label-short">Pending</span><span class="btn-label-full"> Uncharted Only</span></button>
-          <button class="btn btn-outline btn-sm" id="rounds-priority-toggle" onclick="toggleRoundsPriorityOnly()" title="Round on the priority/critical patients first — show only them">⚡<span class="btn-label-short">Priority</span><span class="btn-label-full"> Priority Only</span></button>
-          <button class="btn btn-outline btn-sm" id="rounds-mgh-toggle" onclick="toggleRoundsMghOnly()" title="Show only patients flagged May Go Home">🏠<span class="btn-label-short">MGH</span><span class="btn-label-full"> MGH Only</span></button>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-outline btn-sm" onclick="openCbcBoard()" title="Type Hct / platelet results for every patient on serial CBC or with dengue, one after another">🩸 CBC Board</button>
-          <button class="btn btn-outline btn-sm" onclick="startNewRound()">🔄 Start New Round</button>
+        <div class="rounds-bar-row">
+          <div class="rounds-group">
+            <span class="rounds-group-label">Ward</span>
+            <div class="filter-tabs">
+              <div class="tab active" data-w="all" onclick="setRoundsFilter('all',this)">All</div>
+              <div class="tab" data-w="Hallway" onclick="setRoundsFilter('Hallway',this)">Hallway</div>
+              <div class="tab" data-w="Pedia" onclick="setRoundsFilter('Pedia',this)">Pedia</div>
+              <div class="tab" data-w="Private" onclick="setRoundsFilter('Private',this)">Private</div>
+              <div class="tab" data-w="Male" onclick="setRoundsFilter('Male',this)">Male</div>
+              <div class="tab" data-w="Female" onclick="setRoundsFilter('Female',this)">Female</div>
+              <div class="tab" data-w="Annex" onclick="setRoundsFilter('Annex',this)">Annex</div>
+              <div class="tab" data-w="OBS" onclick="setRoundsFilter('OBS',this)">OBS</div>
+              <div class="tab" data-w="OB" onclick="setRoundsFilter('OB',this)">OB Ward</div>
+            </div>
+          </div>
+          <div class="rounds-group">
+            <span class="rounds-group-label">Show only</span>
+            <div class="rounds-toggles">
+              <button class="btn btn-outline btn-sm" id="uncharted-toggle" onclick="toggleUnchartedOnly()" title="Show only patients still pending, not yet marked Charted">🆕<span class="btn-label-short">Pending</span><span class="btn-label-full"> Uncharted Only</span></button>
+              <button class="btn btn-outline btn-sm" id="rounds-priority-toggle" onclick="toggleRoundsPriorityOnly()" title="Round on the priority/critical patients first — show only them">⚡<span class="btn-label-short">Priority</span><span class="btn-label-full"> Priority Only</span></button>
+              <button class="btn btn-outline btn-sm" id="rounds-mgh-toggle" onclick="toggleRoundsMghOnly()" title="Show only patients flagged May Go Home">🏠<span class="btn-label-short">MGH</span><span class="btn-label-full"> MGH Only</span></button>
+            </div>
+          </div>
         </div>
       </div>
       <div style="font-size:13px;color:var(--text2);margin-bottom:12px">
