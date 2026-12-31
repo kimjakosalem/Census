@@ -2329,15 +2329,25 @@ function medSolidsOf(gen) {
   return out;
 }
 // the real tablet + count closest to a dose: 4 mg Cetirizine → ½ of the 10 mg tab. Whole, ½ or 2 tabs; never over the
-// max dose. null when nothing comes within half the dose either way (the child is too small for the tablet: give a syrup).
-function medSolidPick(gen, d, max) {
+// max dose. null when nothing fits (the child is too small for the tablet: give a syrup).
+// a drug's mg/kg range where the app has one: the min / max of its tiered seeds (Paracetamol 10–15 mg/kg)
+function medMgKgRange(gen) {
+  const ks = MED_PED_SEEDS.filter(([t, , , tier]) => tier && findDrugIn(t)?.gen === gen).map(r => r[1]);
+  return ks.length ? { min: Math.min(...ks), max: Math.max(...ks) } : null;
+}
+// lo / hi = the mg the tablet dose must stay within (from the mg/kg range); without one, no more than 25% over
+// the dose and no less than half of it
+function medSolidPick(gen, d, max, lo, hi) {
+  lo = lo || d * 0.5; hi = hi || d * 1.25;
   let best = null;
   medSolidsOf(gen).forEach(x => [0.5, 1, 2].forEach(n => {
     if (n === 0.5 && !x.split) return;
     const tot = x.mg * n;
     if (max && tot > max + 1e-9) return;
+    // the max dose caps the dose, so a capped dose (a big child) may take the full max-dose tablet
+    if (tot < lo - 1e-9 || (tot > hi + 1e-9 && !(max && tot <= max && d >= max - 1e-9))) return;
     const score = Math.abs(tot - d) / d + (n !== 1 ? 0.04 : 0);
-    if (Math.abs(tot - d) / d <= 0.5 && (!best || score < best.score)) best = { ...x, n, tot, score };
+    if (!best || score < best.score) best = { ...x, n, tot, score };
   }));
   return best;
 }
@@ -2348,7 +2358,8 @@ function medSolidFor(o, wt) {
   if (!medSolidTpl(o.t)) return undefined;
   const h = findDrugIn(o.t), d = medDoseFor(o, wt);
   if (!h || !d || !medSolidsOf(h.gen).length) return undefined;   // no known tablet — left as before
-  return medSolidPick(h.gen, d, medMaxMg(o.t)) || null;
+  const rg = medMgKgRange(h.gen);
+  return medSolidPick(h.gen, d, medMaxMg(o.t), rg && rg.min * wt, rg && rg.max * wt) || null;
 }
 function medSolidText(p) {
   const mg = p.mg >= 1 ? String(p.mg) : String(+p.mg.toFixed(3));
