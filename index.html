@@ -162,6 +162,7 @@ if ('serviceWorker' in navigator) {
   .opd-pill{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.5px;color:var(--accent);background:rgba(79,126,248,.12);border:1px solid rgba(79,126,248,.45);padding:2px 8px;border-radius:10px;margin-top:5px;margin-left:5px}
   .newpt-choice{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
   .newpt-choice .btn{padding:14px 10px;font-size:15px;justify-content:center}
+  .np-recent{max-height:min(46vh,380px);overflow-y:auto;overscroll-behavior:contain}
   .opd-match .opd-match-acts{display:flex;gap:6px;flex-shrink:0}
   .ob-pill{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.5px;color:var(--ob-c);background:var(--ob-bg);border:1px solid #5a3010;padding:2px 8px;border-radius:10px;margin-top:5px;margin-left:5px}
   .nb-pill{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.5px;color:var(--pedia-c);background:var(--pedia-bg);border:1px solid #0a3050;padding:2px 8px;border-radius:10px;margin-top:5px;margin-left:5px}
@@ -10077,7 +10078,7 @@ function admitUseArchive(id) {
    linked both ways: a chart admitted from a consult keeps fromOpd {pid, vid, date}, and the OPD record
    lists the admission in admLinks. Nothing old is moved or rewritten. */
 let admitOpdRef = null;   // the OPD consult the admission being written comes from
-const NP_RECENT_DAYS = 3;
+const NP_RECENT_DAYS = 1;   // the recent list: OPD visits dated today or yesterday (visits keep a date, not a time)
 function openNewPatient() {
   document.getElementById('np-name').value = '';
   document.getElementById('newpt-modal').classList.add('open');
@@ -10100,10 +10101,10 @@ function newPatientInput() {
   };
   const opdAll = Object.entries(admitOpdRecords()).map(([id, p]) => ({ ...p, id })).filter(p => p && p.name);
   if (!q.length || q.join('').length < 3) {
-    // nothing typed yet: the people seen at OPD in the last few days, ready to admit
-    const since = Date.now() - NP_RECENT_DAYS * 86400000;
-    const recent = opdAll.filter(p => (p.lastVisitAt || 0) >= since - 43200000).sort((a, b) => (b.lastVisitAt || 0) - (a.lastVisitAt || 0)).slice(0, 8);
-    box.innerHTML = recent.length ? `<div class="opd-matches">${head(`Seen at OPD in the last ${NP_RECENT_DAYS} days:`)}${recent.map(opdRow).join('')}</div>` : '';
+    // nothing typed yet: the people seen at OPD today or yesterday, ready to admit (the list scrolls)
+    const since = localDateStr(Date.now() - NP_RECENT_DAYS * 86400000);
+    const recent = opdAll.filter(p => (p.lastVisit || '') >= since).sort((a, b) => (b.lastVisitAt || 0) - (a.lastVisitAt || 0) || (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 60);
+    box.innerHTML = recent.length ? `<div class="opd-matches np-recent">${head(`Seen at OPD today or yesterday (${recent.length}):`)}${recent.map(opdRow).join('')}</div>` : '';
     return;
   }
   if (!opdAdmIndex) opdLoadAdmIndex().then(() => newPatientInput());
