@@ -1331,20 +1331,22 @@ if ('serviceWorker' in navigator) {
       <button class="modal-close" onclick="closeDrugDbModal()">×</button>
     </div>
     <div class="modal-body">
-      <div class="rx-hint">Medicines and supplies the Rx reads orders against. Search by generic, brand or category. Additions are shared with all staff; built-in entries can't be removed.</div>
+      <div class="rx-hint">Medicines and supplies the Rx reads orders against. Search by generic, brand or category. Additions are shared with all staff; tap ✏️ to change one (its form too). Type any form that isn't in the choices. Built-in entries can't be changed or removed.</div>
       <div class="form-grid">
         <div class="form-group"><label>Generic name</label><input type="text" id="dd-generic" placeholder="e.g. Cefoxitin"></div>
         <div class="form-group"><label>Brand (optional)</label><input type="text" id="dd-brand" placeholder="e.g. Mefoxin"></div>
-        <div class="form-group"><label>Form</label><select id="dd-form">
-          <option>Tablet</option><option>Capsule</option><option>Syrup</option><option>Suspension</option><option>Drops</option><option>Sachet</option>
+        <div class="form-group"><label>Form</label><input type="text" id="dd-form" list="dd-form-list" value="Tablet" placeholder="Pick or type a form" onfocus="this.select()">
+          <datalist id="dd-form-list">
+          <option>Tablet</option><option>Capsule</option><option>Lozenge</option><option>Syrup</option><option>Suspension</option><option>Drops</option><option>Sachet</option>
           <option>Vial</option><option>Ampule</option><option>IV bottle</option><option>Prefilled syringe</option><option>IV fluid</option>
           <option>Nebule</option><option>MDI</option><option value="DPI">DPI (inhaled capsule)</option><option value="DPI device">DPI (multi-dose device)</option><option>Eye ointment</option><option>Eye drops</option><option>Ointment</option><option>Cream</option><option>Wound spray</option>
-          <option>piece</option><option>pair</option><option>roll</option><option>bottle</option><option>box</option></select></div>
+          <option>piece</option><option>pair</option><option>roll</option><option>bottle</option><option>box</option></datalist></div>
         <div class="form-group"><label>Strength</label><input type="text" id="dd-strength" placeholder="e.g. 1 g, 250 mg/5 mL"></div>
         <div class="form-group"><label>Category (optional)</label><input type="text" id="dd-category" placeholder="e.g. Antibiotic"></div>
         <div class="form-group" style="display:flex;align-items:flex-end;gap:10px">
           <label class="nb-check" style="margin-bottom:8px"><input type="checkbox" id="dd-s2"> S2 (yellow Rx)</label>
-          <button class="btn btn-primary" style="margin-bottom:4px" onclick="addCustomDrug()">＋ Add</button>
+          <button class="btn btn-primary" style="margin-bottom:4px" id="dd-save" onclick="addCustomDrug()">＋ Add</button>
+          <button class="btn btn-outline" style="margin-bottom:4px;display:none" id="dd-cancel" onclick="ddCancelEdit()">Cancel</button>
         </div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;margin:6px 0 10px">
@@ -2372,7 +2374,7 @@ function medInjParts(t) {
 // A plain "Name 500 mg PO TID" with no form word is taken as a tablet, unless the drug is already listed in any oral form.
 const MED_ORAL_FORM = { syrup: 'Syrup', syr: 'Syrup', susp: 'Suspension', suspension: 'Suspension', drops: 'Drops', gtts: 'Drops',
   nebule: 'Nebule', nebules: 'Nebule', neb: 'Nebule', tab: 'Tablet', tabs: 'Tablet', tablet: 'Tablet', cap: 'Capsule', caps: 'Capsule',
-  capsule: 'Capsule', sachet: 'Sachet', sachets: 'Sachet' };
+  capsule: 'Capsule', sachet: 'Sachet', sachets: 'Sachet', lozenge: 'Lozenge', lozenges: 'Lozenge', loz: 'Lozenge' };
 // "tetanus toxoid" → "Tetanus Toxoid", "ZINC SULFATE" → "Zinc Sulfate"; short shorthand in capitals stays ("HTIG", "ATS")
 function medNewDrugName(name) {
   const ws = name.split(' '), keepCaps = ws.length === 1 && name.length <= 5;
@@ -2669,7 +2671,7 @@ function medListOrders() {
     // same shape as the Rx: "Rosuvastatin 10 mg tab, 1 tab PO", "Amoxicillin 250 mg/5 mL syrup,"
     const label = drugLabel(d);
     let t;
-    if (RX_ORAL_UNIT[d.f]) t = `${label}, 1 ${RX_ORAL_UNIT[d.f]} ${RX_UNIT_ROUTE[d.f] || 'PO'}`;
+    if (RX_ORAL_UNIT[d.f]) t = `${label}, 1 ${RX_ORAL_UNIT[d.f]} ${RX_UNIT_ROUTE[d.f] || (RX_NO_ROUTE.has(d.f) ? '' : 'PO')}`;
     else if (cls === 'inj') t = `${d.g} ${str.split('/')[0]}`;
     else if (cls === 'liquid') t = `${label},`;
     else if (cls === 'neb') t = `${label}, 1 nebule`;
@@ -6111,16 +6113,20 @@ function drugIndex() {
   return drugIndexCache;
 }
 const FORM_CLASS = { 'Vial': 'inj', 'Ampule': 'inj', 'IV bottle': 'inj', 'Prefilled syringe': 'inj',
-  'Tablet': 'oral', 'Capsule': 'oral', 'Sachet': 'oral', 'Syrup': 'liquid', 'Suspension': 'liquid', 'Drops': 'liquid',
+  'Tablet': 'oral', 'Capsule': 'oral', 'Sachet': 'oral', 'Lozenge': 'oral', 'Syrup': 'liquid', 'Suspension': 'liquid', 'Drops': 'liquid',
   'Nebule': 'neb', 'MDI': 'inhal', 'DPI': 'dpi', 'DPI device': 'inhal', 'Eye ointment': 'topical', 'Ointment': 'topical', 'Cream': 'topical', 'Eye drops': 'topical',
   'Wound spray': 'topical', 'IV fluid': 'fluid' };
 const RX_FORMS = Object.keys(FORM_CLASS).concat(['piece', 'pair', 'roll', 'bottle', 'box']);
 // dispensed as one bottle / tube / inhaler — no tablet-style count
 const RX_ONE_CONTAINER = new Set(['liquid', 'inhal', 'topical']);
 const RX_FORM_PRINT = { 'Vial': 'vial', 'Ampule': 'amp', 'IV bottle': 'IV bottle', 'Prefilled syringe': 'prefilled syringe',
-  'Tablet': 'tab', 'Capsule': 'cap', 'Sachet': 'sachet', 'Syrup': 'syrup', 'Suspension': 'suspension', 'Drops': 'drops',
+  'Tablet': 'tab', 'Capsule': 'cap', 'Sachet': 'sachet', 'Lozenge': 'lozenge', 'Syrup': 'syrup', 'Suspension': 'suspension', 'Drops': 'drops',
   'Nebule': 'nebule', 'MDI': 'inhaler (MDI)', 'DPI': 'DPI', 'DPI device': 'DPI', 'Eye ointment': 'eye ointment', 'Ointment': 'ointment', 'Cream': 'cream', 'Eye drops': 'eye drops', 'Wound spray': 'wound spray' };
-function drugLabel(d) { return [d.g, d.s, RX_FORM_PRINT[d.f] || ''].filter(Boolean).join(' ').replace(/\s+/g, ' '); }
+// a form typed in the drug list that the app doesn't know ("Lotion", "Mouthwash") is printed as typed, in lower case
+function drugLabel(d) {
+  const f = RX_FORM_PRINT[d.f] || (d.f && !RX_FORMS.includes(d.f) && !String(d.s || '').toLowerCase().includes(String(d.f).toLowerCase()) ? String(d.f).toLowerCase() : '');
+  return [d.g, d.s, f].filter(Boolean).join(' ').replace(/\s+/g, ' ');
+}
 
 function wordIndex(t, key) {
   let from = 0;
@@ -6214,6 +6220,7 @@ function rxExplicitForm(t) {
   if (/\b(tabs?|tablets?)\b/.test(t)) return 'Tablet';
   if (/\b(caps?|capsules?)\b/.test(t)) return 'Capsule';
   if (/\bsachets?\b/.test(t)) return 'Sachet';
+  if (/\b(lozenges?|loz)\b/.test(t)) return 'Lozenge';
   return '';
 }
 // doses per day (a number), 'once' for a single dose, or null when the order gives no frequency
@@ -6239,10 +6246,10 @@ const RX_NUM_WORDS = { '½': 0.5, 'half': 0.5, 'one': 1, 'two': 2, 'three': 3, '
 const RX_MULTI_TAB_OK = new Set(['Paracetamol']);
 // the order says how many tabs / caps / nebules / amps to give ("1 tab", "½ tab", "2 caps")
 function rxCountGiven(t) {
-  return /(\d+\s*\/\s*\d+|\d+(?:\.\d+)?|½|half|one|two|three|four)\s*(tabs?|tablets?|caps?|capsules?|nebules?|nebs?|amps?|ampules?|ampoules?|vials?|sachets?|bottles?|pcs?|pieces?)\b/.test(t);
+  return /(\d+\s*\/\s*\d+|\d+(?:\.\d+)?|½|half|one|two|three|four)\s*(tabs?|tablets?|caps?|capsules?|nebules?|nebs?|amps?|ampules?|ampoules?|vials?|sachets?|lozenges?|loz|bottles?|pcs?|pieces?)\b/.test(t);
 }
 function rxUnitsPerDose(t, entry, dose) {
-  const m = t.match(/(\d+\s*\/\s*\d+|\d+(?:\.\d+)?|½|half|one|two|three|four)\s*(tabs?|tablets?|caps?|capsules?|nebules?|nebs?|amps?|ampules?|ampoules?|vials?|sachets?|bottles?|pcs?|pieces?)\b/);
+  const m = t.match(/(\d+\s*\/\s*\d+|\d+(?:\.\d+)?|½|half|one|two|three|four)\s*(tabs?|tablets?|caps?|capsules?|nebules?|nebs?|amps?|ampules?|ampoules?|vials?|sachets?|lozenges?|loz|bottles?|pcs?|pieces?)\b/);
   if (m) {
     const fr = m[1].match(/^(\d+)\s*\/\s*(\d+)$/);   // "1/2 tab" = half a tablet, not 2
     if (fr) return +fr[2] ? +fr[1] / +fr[2] : 1;
@@ -6347,7 +6354,9 @@ function rxSigFrom(text, key) {
 // Tablets / capsules / sachets: the sig says how many to take, not the strength —
 // "Rebamipide 100mg cap PO tid" → "1 cap PO tid", "Paracetamol 500mg tab q4h prn" → "1 tab PO q4h prn"
 // (a DPI is counted the same way, by the capsule, but inhaled: "1 cap inhaled OD")
-const RX_ORAL_UNIT = { Tablet: 'tab', Capsule: 'cap', Sachet: 'sachet', DPI: 'cap' };
+const RX_ORAL_UNIT = { Tablet: 'tab', Capsule: 'cap', Sachet: 'sachet', Lozenge: 'lozenge', DPI: 'cap' };
+// a lozenge is dissolved in the mouth — its sig carries no "PO" ("1 lozenge q4h"); the plain sig says "Dissolve … in the mouth"
+const RX_NO_ROUTE = new Set(['Lozenge']);
 const RX_UNIT_ROUTE = { DPI: 'inhaled' };
 // a DPI order's device and route words — the sig says "inhaled" once: "1 cap via Breezhaler daily" → "1 cap inhaled daily"
 const RX_DPI_WORDS = /\b(?:(?:via|using|thru|through|per|with)\s+)?(?:(?:the|an?)\s+)?(?:breez\w*|rotahaler|handihaler|inhaler(?:\s*\((?:mdi|dpi)\))?|device|mdi|dpi|inhal\w*)\b\.?/gi;
@@ -6365,13 +6374,13 @@ function rxOralSig(sig, form, perDose) {
   let rest = (cut > 0 ? all.slice(0, cut) : all)
     // a combination's strengths go too: "800/160 mg", "50mg/500mg"
     .replace(/(\d+(?:\.\d+)?\s*(?:mg|gm|g|mcg)?\s*\/\s*)?(\d+(?:\.\d+)?)\s*(mg|gm|g|mcg|ug|µg|iu|units?|meq)(?![a-z])\s*(\/\s*(tabs?|caps?|tablets?|capsules?))?/gi, ' ')
-    .replace(/(\b\d+\s*\/\s*\d+|\b\d+(?:\.\d+)?|½|\bhalf|\bone|\btwo|\bthree|\bfour)?\s*(?<![a-z])(tabs?|tablets?|caps?|capsules?|sachets?)\b\.?/gi, ' ')
+    .replace(/(\b\d+\s*\/\s*\d+|\b\d+(?:\.\d+)?|½|\bhalf|\bone|\btwo|\bthree|\bfour)?\s*(?<![a-z])(tabs?|tablets?|caps?|capsules?|sachets?|lozenges?|loz)\b\.?/gi, ' ')
     .replace(/\s+/g, ' ').replace(/^[\s,;:.\-–]+/, '').trim();
   if (tail) rest = (rest + ' ' + tail).replace(/\(\s+/g, '(').trim();
   const n = +perDose || 1;
   const count = `${rxUnitsText(n)} ${unit}${n > 1 ? 's' : ''}`;
   if (RX_UNIT_ROUTE[form]) return [count, RX_UNIT_ROUTE[form], rest].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-  const hasRoute = /\b(po|p\.o\.?|orally|per orem|sl|sublingual|per ngt|via ngt|ngt|chewable|chew)\b/i.test(rest);
+  const hasRoute = RX_NO_ROUTE.has(form) || /\b(po|p\.o\.?|orally|per orem|sl|sublingual|per ngt|via ngt|ngt|chewable|chew)\b/i.test(rest);
   return [count, hasRoute ? '' : 'PO', rest].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
 }
 // A bottle / tube / spray: the item line already names the drug, its strength and the bottle or tube size, so the sig
@@ -6889,7 +6898,7 @@ function rxPlainSig(sig, it) {
   const form = it?.calc?.entry?.f || '';
   const label = String(it?.label || '').toLowerCase();
   const eye = /^eye/i.test(form) || /\beye\b|ophth/.test(label);
-  const cls = FORM_CLASS[form] || (/\bdpi\b/.test(label) ? 'dpi' : /\b(tab|cap|sachet)\b/.test(label) ? 'oral' : /\b(syrup|suspension|drops)\b/.test(label) ? 'liquid' : /nebule/.test(label) ? 'neb' : '');
+  const cls = FORM_CLASS[form] || (/\bdpi\b/.test(label) ? 'dpi' : /\b(tab|cap|sachet|lozenge)\b/.test(label) ? 'oral' : /\b(syrup|suspension|drops)\b/.test(label) ? 'liquid' : /nebule/.test(label) ? 'neb' : '');
   const plural = (n, w) => w + (parseFloat(String(n).replace('½', '0.5')) > 1 ? 's' : '');
   const H = n => (+n === 1 ? 'hour' : 'hours');
   let t = ' ' + String(sig).replace(/\s+/g, ' ').trim() + ' ';
@@ -6901,6 +6910,8 @@ function rxPlainSig(sig, it) {
   R(/^\s*(\d+(?:\.\d+)?\s+capsules?)\s+inhaled\b/i, ' Inhale the contents of $1 using the inhaler');
   R(/^\s*(\d+(?:\.\d+)?)\s*(?:puffs?|inhalations?)(?:\s+inhaled)?\b/i, (m, n) => ` Inhale ${n} ${plural(n, 'puff')}`);
   R(/(\d+(?:\.\d+)?)\s*sachets?\b/gi, (m, n) => `${n} ${plural(n, 'sachet')}`);
+  // a lozenge: "1 lozenge q4h" → "Dissolve 1 lozenge in the mouth every 4 hours"
+  R(/^\s*(\d+(?:\.\d+)?|½)\s*(?:lozenges?|loz)\b\.?(?:\s+(?:po|p\.o\.?|orally))?/i, (m, n) => ` Dissolve ${n} ${plural(n, 'lozenge')} in the mouth`);
   R(/(\d+(?:\.\d+)?)\s*(?:nebs?|nebules?)\b/gi, (m, n) => `${n} ${plural(n, 'nebule')}`);
   R(/(\d+(?:\.\d+)?)\s*(?:gtts?)\b(?!\s*\/)/gi, (m, n) => `${n} ${plural(n, 'drop')}`);
   R(/(\d+(?:\.\d+)?)\s*(?:ugtts?|µgtts?|mcgtts?|microgtts?)\s*\/\s*min\b/gi, '$1 microdrops per minute');
@@ -6930,7 +6941,8 @@ function rxPlainSig(sig, it) {
   R(/\b(?:qhs|hs|h\.s\.)\b/gi, 'at bedtime');
   R(/\bqam\b/gi, 'every morning');
   R(/\bqpm\b/gi, 'every evening');
-  R(/\bprn\b(?=\s+(?:fever|pain|itch\w*|cough|vomiting|nausea|headache|dyspnea|wheez\w*|seizures?|agitation|sleep|insomnia|constipation|diarrh\w*))/gi, 'as needed for');
+  // "prn fever", "prn sore throat" → "as needed for …"
+  R(/\bprn\b(?=\s+(?!(?:for|if|to|when|every|max\w*|up|not|only|until|then|and|or|at|before|after|bid|tid|qid|od|hs|stat|po|iv|im|sl)\b|q\s*\d|x\s*\d)[a-z])/gi, 'as needed for');
   R(/\bprn\b/gi, 'as needed');
   R(/\bstat\b/gi, 'now (right away)');
   R(/\b(?:ac)\s+(breakfast|lunch|dinner|supper|meals?)\b/gi, 'before $1');
@@ -7127,6 +7139,7 @@ function openRxFromRounds() {
 /* ---- Drug list (view all; add / remove staff additions) ---- */
 function openDrugDbModal() {
   document.getElementById('drugdb-search').value = '';
+  ddResetForm();
   renderDrugDb();
   document.getElementById('drugdb-modal').classList.add('open');
   scrollModalTop('drugdb-modal');
@@ -7140,26 +7153,56 @@ function renderDrugDb() {
     <div class="drugdb-row">
       <div><b>${esc(d.g)}</b> ${esc(d.s)} <span class="drugdb-form">${esc(d.f)}</span>${d.s2 ? ' <span class="drugdb-s2">S2</span>' : ''}
         <div class="drugdb-sub">${esc([d.b, d.c].filter(Boolean).join(' · '))}${d.custom ? ' · added by staff' : ''}</div></div>
-      ${d.custom ? `<button class="btn btn-outline btn-sm" onclick="deleteCustomDrug('${esc(d.id)}')" title="Remove">🗑️</button>` : ''}
+      ${d.custom ? `<div style="display:flex;gap:6px"><button class="btn btn-outline btn-sm" onclick="editCustomDrug('${esc(d.id)}')" title="Edit">✏️</button><button class="btn btn-outline btn-sm" onclick="deleteCustomDrug('${esc(d.id)}')" title="Remove">🗑️</button></div>` : ''}
     </div>`).join('') + (list.length > 300 ? '<div class="drugdb-sub">Showing the first 300 — search to narrow down.</div>' : '');
+}
+// the form is typed or picked; a known form typed in any case is stored as listed ("lozenge" → "Lozenge", "dpi" → "DPI")
+function ddFormValue() {
+  const v = document.getElementById('dd-form').value.trim().replace(/\s+/g, ' ');
+  return RX_FORMS.find(f => f.toLowerCase() === v.toLowerCase()) || v;
+}
+let ddEditKey = null;
+function ddResetForm() {
+  ddEditKey = null;
+  ['dd-generic', 'dd-brand', 'dd-strength', 'dd-category'].forEach(id => { document.getElementById(id).value = ''; });
+  document.getElementById('dd-form').value = 'Tablet';
+  document.getElementById('dd-s2').checked = false;
+  document.getElementById('dd-save').textContent = '＋ Add';
+  document.getElementById('dd-cancel').style.display = 'none';
+}
+function ddCancelEdit() { ddResetForm(); }
+// a staff-added medicine: load it into the form above, change anything (its form too), then Save
+function editCustomDrug(key) {
+  const d = customDrugs[key]; if (!d) return;
+  ddEditKey = key;
+  const set = (id, v) => { document.getElementById(id).value = v || ''; };
+  set('dd-generic', d.g); set('dd-brand', d.b); set('dd-form', d.f); set('dd-strength', d.s); set('dd-category', d.c);
+  document.getElementById('dd-s2').checked = !!d.s2;
+  document.getElementById('dd-save').textContent = '✓ Save changes';
+  document.getElementById('dd-cancel').style.display = '';
+  scrollModalTop('drugdb-modal');
+  document.getElementById('dd-generic').focus();
 }
 async function addCustomDrug() {
   const val = id => document.getElementById(id).value.trim();
   const g = val('dd-generic');
   if (!g) { showToast('⚠️ Enter the generic name'); return; }
-  const d = { g, b: val('dd-brand'), f: val('dd-form'), s: val('dd-strength'), c: val('dd-category'), s2: document.getElementById('dd-s2').checked };
-  if (allDrugs().some(x => x.g.toLowerCase() === g.toLowerCase() && x.f === d.f && x.s.toLowerCase() === d.s.toLowerCase())) { showToast('That medicine is already in the list'); return; }
-  const key = 'd' + Date.now().toString(36);
-  customDrugs[key] = d; drugIndexCache = null;
-  ['dd-generic', 'dd-brand', 'dd-strength', 'dd-category'].forEach(id => { document.getElementById(id).value = ''; });
-  document.getElementById('dd-s2').checked = false;
+  const f = ddFormValue();
+  if (!f) { showToast('⚠️ Enter the form (e.g. Tablet, Lozenge, Lotion)'); return; }
+  const d = { g, b: val('dd-brand'), f, s: val('dd-strength'), c: val('dd-category'), s2: document.getElementById('dd-s2').checked };
+  const editing = ddEditKey && customDrugs[ddEditKey] ? ddEditKey : null;
+  if (allDrugs().some(x => x.id !== editing && x.g.toLowerCase() === g.toLowerCase() && String(x.f).toLowerCase() === f.toLowerCase() && x.s.toLowerCase() === d.s.toLowerCase())) { showToast('That medicine is already in the list'); return; }
+  const key = editing || 'd' + Date.now().toString(36);
+  customDrugs[key] = d; drugIndexCache = null; medListCache = null;
+  ddResetForm();
   renderDrugDb(); rxFillDrugList();
-  try { await db.ref('drugDb/' + key).set(d); showToast('✓ Added to the drug list for everyone'); }
-  catch (e) { showToast('⚠️ Added for now, but could not be saved to the shared list'); }
+  try { await db.ref('drugDb/' + key).set(d); showToast(editing ? '✓ Saved for everyone' : '✓ Added to the drug list for everyone'); }
+  catch (e) { showToast(editing ? '⚠️ Changed for now, but could not be saved to the shared list' : '⚠️ Added for now, but could not be saved to the shared list'); }
 }
 async function deleteCustomDrug(key) {
   if (!customDrugs[key] || !confirm(`Remove ${customDrugs[key].g} ${customDrugs[key].s || ''} from the drug list?`)) return;
   delete customDrugs[key]; drugIndexCache = null;
+  if (ddEditKey === key) ddResetForm();
   renderDrugDb(); rxFillDrugList();
   try { await db.ref('drugDb/' + key).remove(); } catch (e) { showToast('⚠️ Could not remove it from the shared list'); }
 }
