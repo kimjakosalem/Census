@@ -282,6 +282,8 @@ if ('serviceWorker' in navigator) {
   .rx-label{font-weight:600}
   .rx-note{font-size:11px;color:var(--text3);line-height:1.4}
   .rx-plain-prev{font-size:11.5px;color:#7cc4f5;line-height:1.4;font-style:italic}
+  .rx-brand-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:#7cc4f5}
+  .rx-brand-row select,.rx-brand-row input{width:auto !important;min-width:150px;max-width:240px;padding:4px 8px;font-size:12.5px}
   .rx-qty-wrap{display:flex;align-items:center;gap:3px;flex-shrink:0}
   .rx-qty-wrap span{font-weight:700;color:var(--text3)}
   .rx-qty{width:52px;text-align:center}
@@ -6148,7 +6150,7 @@ const DRUG_DPI_GENERICS = new Set(DRUG_DB_BASE.filter(r => /^DPI/.test(r[2]) && 
 function allDrugs() {
   return [
     ...DRUG_DB_BASE.map(([g, b, f, s, c, x]) => ({ g, b, f, s, c, s2: !!x?.s2, bottle: !!x?.bottle, free: !!x?.free })),
-    ...Object.entries(customDrugs).filter(([, d]) => d && d.g && !(d.f === 'MDI' && DRUG_DPI_GENERICS.has(String(d.g).toLowerCase().trim()))).map(([id, d]) => ({ g: d.g, b: d.b || '', f: d.f || '', s: d.s || '', c: d.c || '', s2: !!d.s2, id, custom: true }))
+    ...Object.entries(customDrugs).filter(([, d]) => d && d.g && !d.brandOnly && !(d.f === 'MDI' && DRUG_DPI_GENERICS.has(String(d.g).toLowerCase().trim()))).map(([id, d]) => ({ g: d.g, b: d.b || '', f: d.f || '', s: d.s || '', c: d.c || '', s2: !!d.s2, id, custom: true }))
   ];
 }
 // search keys (generic, brand, aliases) → generic; groups = generic → its entries
@@ -6842,7 +6844,7 @@ function renderRxItems() {
         <div class="rx-main">
           <input class="rx-label" list="rx-drug-list" value="${esc(it.label)}" onchange="rxLabelChanged(${i}, this.value)" placeholder="Medicine / supply">
           <input class="rx-sig" value="${esc(it.sig)}" oninput="rxSet(${i}, 'sig', this.value, true); rxPlainPreview(${i})" placeholder="Sig (how to give it)">
-          ${rxBrandOn() ? `<div class="rx-plain-prev">${rxBrandOf(it) ? 'Brand: ' + esc(rxBrandOf(it)) : 'No brand in the drug list'}</div>` : ''}
+          ${rxBrandOn() ? rxBrandBoxHTML(it, i) : ''}
           <div class="rx-plain-prev" id="rx-plain-${i}">${rxPlainOn() && it.sig.trim() ? 'Prints as: ' + esc(rxPlainSig(expandMeds(it.sig.trim()), it)) : ''}</div>
           ${it.note || it.info || it.src ? `<div class="rx-note">${[it.note ? '⚠️ ' + esc(it.note) : '', it.info ? esc(it.info) : '', it.src ? 'Order: ' + esc(it.src) : ''].filter(Boolean).join(' · ')}</div>` : ''}
         </div>
@@ -6873,7 +6875,7 @@ function rxStep(i, delta) {
 function rxWheel(e, i) { e.preventDefault(); rxStep(i, e.deltaY < 0 ? 1 : -1); }
 function rxLabelChanged(i, v) {
   const it = rxItems[i]; if (!it) return;
-  it.label = v;
+  it.label = v; delete it.brand; it.brandNew = false;   // another medicine → its own brand
   const d = allDrugs().find(x => drugLabel(x) === v);
   if (d) {
     it.s2 = d.s2;
@@ -6919,6 +6921,12 @@ function rxBrandChanged() {
 function rxBrandOf(it) {
   const label = String(it?.label || '').trim(), low = label.toLowerCase();
   if (!label || /\([^)]*\)\s*$/.test(label)) return '';   // a brand already written in ( )
+  if (it.brand != null) return it.brand;   // picked in the Brand box ('' = print no brand)
+  const picked = rxBrandPicks()[rxBrandKey(it)];
+  if (picked != null && rxBrandChoices(it).includes(picked)) return picked;   // the brand last picked for this medicine
+  return rxBrandAuto(it, label, low);
+}
+function rxBrandAuto(it, label, low) {
   const has = b => b && wordIndex(low, b.toLowerCase()) >= 0;   // the label is the brand itself ("Hyclens spray")
   const e = it?.calc?.entry;
   if (e?.b && (drugLabel(e).toLowerCase() === low || findDrugIn(label)?.gen === e.g)) return has(e.b) ? '' : e.b;   // not after the name was edited to another drug
@@ -6936,6 +6944,80 @@ function rxBrandOf(it) {
   const top = Math.max(...c.map(score));
   c = c.filter(d => score(d) === top);
   return new Set(c.map(d => d.b)).size === 1 ? c[0].b : '';
+}
+/* ---- Brand box (shown when "Print brand names in ( )" is ticked) ----
+   A dropdown of every brand the medicine's generic comes in (drug list + brands staff created here),
+   "No brand", and "＋ New brand…" to type one. A new brand is saved to the shared drug list
+   (drugDb/<id> = {g,b,f,s,brandOnly:true}) so every doctor sees it next time; a brand-only entry is
+   not a separate medicine, so it stays out of the drug list and the order matching. The brand picked
+   for a medicine is remembered on this device and comes up first next time. */
+const RX_BRAND_PICK_KEY = 'rxBrandPick_v1';
+function rxBrandPicks() { try { return JSON.parse(localStorage.getItem(RX_BRAND_PICK_KEY) || '{}') || {}; } catch (e) { return {}; } }
+function rxBrandGen(it) {
+  const e = it?.calc?.entry, label = String(it?.label || '');
+  if (e?.g && (drugLabel(e).toLowerCase() === label.toLowerCase().trim() || findDrugIn(label)?.gen === e.g)) return e.g;
+  return findDrugIn(label)?.gen || '';
+}
+// one key per medicine and strength ("mefenamic acid|500mg"), so 250 mg/5 mL syrup and 500 mg tab keep their own pick
+function rxBrandKey(it) {
+  const gen = rxBrandGen(it) || String(it?.label || '').trim();
+  const amt = String(it?.label || '').match(/\d+(?:\.\d+)?\s*(?:mg|mcg|g|iu|units?|ml|%)(?:\s*\/\s*\d*\.?\d*\s*(?:ml|mg))?/i);
+  return (gen + '|' + (amt ? medDrugStrKey(amt[0]) : '')).toLowerCase();
+}
+function rxBrandExtras() {
+  return Object.values(customDrugs).filter(d => d && d.brandOnly && d.g && d.b);
+}
+function rxBrandChoices(it) {
+  const gen = rxBrandGen(it), label = String(it?.label || '').trim().toLowerCase();
+  const out = [];
+  const add = b => { b = String(b || '').trim(); if (b && !out.some(x => x.toLowerCase() === b.toLowerCase())) out.push(b); };
+  if (gen) {
+    const g = gen.toLowerCase();
+    allDrugs().filter(d => d.g.toLowerCase() === g).concat(rxBrandExtras().filter(d => String(d.g).toLowerCase() === g)).forEach(d => add(d.b));
+  } else {
+    rxBrandExtras().filter(d => String(d.g).trim().toLowerCase() === label).forEach(d => add(d.b));
+  }
+  return out.sort((a, b) => a.localeCompare(b));
+}
+function rxBrandBoxHTML(it, i) {
+  if (/\([^)]*\)\s*$/.test(String(it.label || '').trim())) return '<div class="rx-plain-prev">Brand already written in ( )</div>';
+  if (it.brandNew) return `<div class="rx-brand-row">Brand: <input id="rx-brand-new-${i}" placeholder="Type the new brand" onkeydown="if(event.key==='Enter'){event.preventDefault();rxBrandCreate(${i})}else if(event.key==='Escape'){rxBrandCancel(${i})}">
+      <button type="button" class="btn btn-primary btn-sm" onclick="rxBrandCreate(${i})">Save brand</button>
+      <button type="button" class="btn btn-outline btn-sm" onclick="rxBrandCancel(${i})">Cancel</button></div>`;
+  const cur = rxBrandOf(it), list = rxBrandChoices(it);
+  if (cur && !list.some(b => b === cur)) list.unshift(cur);
+  return `<div class="rx-brand-row">Brand: <select onchange="rxBrandPick(${i}, this.value)">
+      <option value=""${cur ? '' : ' selected'}>${list.length ? '— No brand —' : '— No brand in the drug list —'}</option>
+      ${list.map(b => `<option value="${esc(b)}"${b === cur ? ' selected' : ''}>${esc(b)}</option>`).join('')}
+      <option value="__new__">＋ New brand…</option></select></div>`;
+}
+function rxBrandRemember(it, b) {
+  const picks = rxBrandPicks(); picks[rxBrandKey(it)] = b;
+  try { localStorage.setItem(RX_BRAND_PICK_KEY, JSON.stringify(picks)); } catch (e) {}
+}
+function rxBrandPick(i, v) {
+  const it = rxItems[i]; if (!it) return;
+  if (v === '__new__') { it.brandNew = true; renderRxItems(); setTimeout(() => document.getElementById('rx-brand-new-' + i)?.focus(), 0); return; }
+  it.brand = v; rxBrandRemember(it, v);
+  renderRxItems();
+}
+function rxBrandCancel(i) { const it = rxItems[i]; if (it) { it.brandNew = false; renderRxItems(); } }
+function rxBrandCreate(i) {
+  const it = rxItems[i], el = document.getElementById('rx-brand-new-' + i); if (!it || !el) return;
+  const b = el.value.trim().replace(/\s+/g, ' ');
+  if (!b) { showToast('⚠️ Type the brand name'); el.focus(); return; }
+  it.brandNew = false;
+  const known = rxBrandChoices(it).find(x => x.toLowerCase() === b.toLowerCase());
+  it.brand = known || b; rxBrandRemember(it, it.brand);
+  if (!known) {
+    const gen = rxBrandGen(it), e = it.calc?.entry && it.calc.entry.g === gen ? it.calc.entry : null;
+    const d = { g: gen || String(it.label || '').trim(), b, f: e?.f || '', s: e?.s || '', brandOnly: true };
+    const key = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    customDrugs[key] = d; drugIndexCache = null;
+    db.ref('drugDb/' + key).set(d).then(() => showToast(`✓ ${b} added as a brand of ${d.g} for everyone`))
+      .catch(() => showToast(`⚠️ ${b} is used on this Rx, but could not be saved to the shared drug list`, 5000));
+  }
+  renderRxItems();
 }
 function rxPlainOn() { const el = document.getElementById('rx-plain'); return el ? el.checked : true; }
 function rxPlainChanged() {
