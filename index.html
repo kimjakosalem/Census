@@ -2288,8 +2288,19 @@ const MED_NB_SEEDS = [
   ['Gentamicin {D} IV q24h', 4, 'sepsis pneumonia', '≥35 wks AOG, 0–7 days old'],
   ['Gentamicin {D} IV q24h', 5, 'sepsis pneumonia', '≥35 wks AOG, 8–28 days old'],
 ];
-// most a single pediatric dose may come to, whatever the weight (mg) — the adult dose
-const MED_PED_MAX_MG = { 'Paracetamol': 500, 'Cetirizine': 10 };
+// most a single pediatric dose may come to, whatever the weight (mg). A number = any route; { po, iv } = by route
+// (iv also covers IM / SC). Sources: Paracetamol / Cetirizine = Kim; Perth Children's Hospital ChAMP monographs
+// (amoxicillin, ceftriaxone, azithromycin, cefuroxime oral, metronidazole, clindamycin, flucloxacillin → cloxacillin /
+// oxacillin, gentamicin; ampicillin IV = amoxicillin IV's); RCH croup (dexamethasone) and vomiting
+// (ondansetron) guidelines; HSE childhood asthma (prednisone); diloxanide / ibuprofen = the adult single dose.
+// A drug (or route) not here is capped at the most mg/dose it was ordered at for a child (mg0), when that's known.
+const MED_PED_MAX_MG = {
+  'Paracetamol': 500, 'Cetirizine': 10, 'Diloxanide': 500, 'Ibuprofen': 400,
+  'Amoxicillin': { po: 1000, iv: 2000 }, 'Ampicillin': { iv: 2000 }, 'Ceftriaxone': 2000, 'Gentamicin': 560,
+  'Clindamycin': { po: 450, iv: 600 }, 'Cloxacillin': { po: 1000, iv: 2000 }, 'Oxacillin': { po: 1000, iv: 2000 },
+  'Flucloxacillin': { po: 1000, iv: 2000 }, 'Azithromycin': 500, 'Cefuroxime': { po: 500 },
+  'Metronidazole': { po: 800, iv: 500 }, 'Dexamethasone': 12, 'Prednisone': 40, 'Prednisolone': 40, 'Ondansetron': 8,
+};
 // tablet / capsule strengths a child's tablet order may be written in, so a weight-based dose lands on a real tablet
 // ("Cetirizine 10 mg tab, ½ tab", never "Cetirizine 4 mg tab"). From the Philippine National Formulary (PNF-EML 2022);
 // Cetirizine 10 mg = what the hospital has (Kim). cap = capsule, whole = not to be split (chewable / coated / capsule).
@@ -2359,7 +2370,7 @@ function medSolidFor(o, wt) {
   const h = findDrugIn(o.t), d = medDoseFor(o, wt);
   if (!h || !d || !medSolidsOf(h.gen).length) return undefined;   // no known tablet — left as before
   const rg = medMgKgRange(h.gen);
-  return medSolidPick(h.gen, d, medMaxMg(o.t), rg && rg.min * wt, rg && rg.max * wt) || null;
+  return medSolidPick(h.gen, d, medMaxFor(o), rg && rg.min * wt, rg && rg.max * wt) || null;
 }
 function medSolidText(p) {
   const mg = p.mg >= 1 ? String(p.mg) : String(+p.mg.toFixed(3));
@@ -2413,11 +2424,11 @@ function medOrderFromLine(line, ctx) {
     // the dose written several ways that agree ("4mg (4ml)", "4ml = 4mg", "15mg/kg = 4.5ml") → just {V}: re-worked for each child
     if (dz) {
       const head = t.slice(0, base + dz.start).replace(/[\s(=]+$/, ''), tail = t.slice(base + dz.end).replace(/^\s*\)/, '');
-      return { t: (head + ' {V} ' + tail).replace(/\s+/g, ' ').trim(), ped: true, mgkg };
+      return { t: (head + ' {V} ' + tail).replace(/\s+/g, ' ').trim(), ped: true, mgkg, mg0: +(vol.v * conc.perMl).toFixed(2) };
     }
     // drop a "(120 mg)" written beside the mL — it's re-worked for each child
     const tail = t.slice(base + vol.i + vol.text.length).replace(/^\s*\(\s*\d+(?:\.\d+)?\s*mg\s*\)/i, '');
-    return { t: t.slice(0, base + vol.i) + '{V}' + tail, ped: true, mgkg };
+    return { t: t.slice(0, base + vol.i) + '{V}' + tail, ped: true, mgkg, mg0: +(vol.v * conc.perMl).toFixed(2) };
   }
   // a strength isn't a dose: "Cetirizine 5mg/5ml" (a syrup the drug list doesn't have yet) is never scaled by weight
   if (ctx.ped && ctx.wt && dose && dose.u === 'mg' && dose.v > 0 && !/^\s*\//.test(t.slice(t.indexOf(dose.text) + dose.text.length))) {
@@ -2426,7 +2437,7 @@ function medOrderFromLine(line, ctx) {
     const cnt = t.slice(at + dose.text.length).match(/^\s*(?:tabs?|tablets?|caps?|capsules?)?\s*,?\s*(\d+(?:\.\d+)?|½|1\/2)\s*(?:tabs?|tablets?|caps?|capsules?)\b/i);
     const n = cnt ? (/½|1\/2/.test(cnt[1]) ? 0.5 : parseFloat(cnt[1])) : 1;
     const mgkg = medNiceMgKg(dose.v * (n > 0 && n <= 4 ? n : 1) / ctx.wt);
-    if (mgkg > 0 && at >= 0) return { t: t.slice(0, at) + '{D}' + t.slice(at + dose.text.length), ped: true, mgkg };
+    if (mgkg > 0 && at >= 0) return { t: t.slice(0, at) + '{D}' + t.slice(at + dose.text.length), ped: true, mgkg, mg0: +(dose.v * (n > 0 && n <= 4 ? n : 1)).toFixed(2) };
   }
   return { t, ped: !!ctx.ped };
 }
@@ -2481,6 +2492,7 @@ function medLearn(pid, p, text) {
       const isNewPt = !(cur.pts && cur.pts[pid]);
       const upd = { t: o.t, ped: o.ped, last: Date.now() };
       if (o.mgkg) upd.mgkg = o.mgkg;
+      if (o.mg0) upd.mg0 = Math.max(cur.mg0 || 0, o.mg0);   // the most it was ordered at — caps the dose for bigger children
       const local = { ...upd, pts: { ...(cur.pts || {}), [pid]: true }, dx: { ...(cur.dx || {}) } };
       ctx.dx.forEach(w => { local.dx[w] = true; });
       // a line removed with × comes back only if a NEW patient is given it
@@ -2638,6 +2650,7 @@ function medMinedOrders() {
       const o = medOrderFromLine(line, ctx); if (!o) return;
       const key = medKey(o);
       if (!map[key]) map[key] = { ...o, pts: {}, dx: {} };
+      if (o.mg0) map[key].mg0 = Math.max(map[key].mg0 || 0, o.mg0);
       map[key].pts[id] = true;
       ctx.dx.forEach(w => { map[key].dx[w] = true; });
     }));
@@ -2666,11 +2679,19 @@ function medAliasesCompute(text) {
   return out.join(' ');
 }
 function medWords(s) { return String(s || '').toLowerCase().split(/[^a-z0-9.%]+/).filter(Boolean); }
-function medMaxMg(t) { const h = findDrugIn(t); return h ? MED_PED_MAX_MG[h.gen] || 0 : 0; }
+function medMaxMg(t) {
+  const h = findDrugIn(t); if (!h) return 0;
+  const m = MED_PED_MAX_MG[h.gen] ?? MED_PED_MAX_MG[Object.keys(MED_PED_MAX_MG).find(k => h.gen.toLowerCase().startsWith(k.toLowerCase() + ' ')) || ''];
+  if (!m) return 0;
+  if (typeof m === 'number') return m;
+  return (/\b(?:IV|IVTT|IVP|IM|SC|SQ)\b/i.test(t) ? m.iv : m.po) || 0;
+}
+// the cap for this order: the drug's set max, else the most it was ordered at for a child
+function medMaxFor(o) { return medMaxMg(o.t) || o.mg0 || 0; }
 function medDoseFor(o, wt) {
   if (!o.mgkg || !wt) return null;
   let d = o.mgkg * wt;
-  const max = medMaxMg(o.t); if (max && d > max) d = max;
+  const max = medMaxFor(o); if (max && d > max) d = max;
   d = d >= 100 ? Math.round(d / 5) * 5 : d >= 10 ? Math.round(d) : d >= 1 ? Math.round(d * 2) / 2 : Math.round(d * 100) / 100;
   return d;
 }
@@ -2797,6 +2818,7 @@ function medCandidates(ctx) {
   const all = new Map();
   const add = (key, o, src) => {
     const cur = all.get(key) || { key, t: o.t, ped: !!o.ped, mgkg: o.mgkg || 0, pts: {}, dx: {}, seed: false, last: 0 };
+    if (o.mg0) cur.mg0 = Math.max(cur.mg0 || 0, o.mg0);
     Object.assign(cur.pts, o.pts || {}); Object.assign(cur.dx, o.dx || {});
     if (src === 'seed') cur.seed = true;
     cur.last = Math.max(cur.last, o.last || 0);
@@ -3208,7 +3230,7 @@ function medAcUpdate(el) {
       ({ usual: 'Usual dose', min: 'Min dose', max: 'Max dose' })[c.tier] || '',
       c.mgkg ? (!ctx.wt ? `${c.mgkg} mg/kg/dose — enter the weight to get the dose`
         : (() => {
-            const d = medDoseFor(c, ctx.wt), max = medMaxMg(c.t), capped = max && c.mgkg * ctx.wt > max;
+            const d = medDoseFor(c, ctx.wt), max = medMaxFor(c), capped = max && c.mgkg * ctx.wt > max;
             const v = c.t.includes('{V}') ? medVolFor(c, ctx.wt) : null;
             const sol = v ? null : medSolidFor(c, ctx.wt);
             return `${c.mgkg} mg/kg/dose × ${ctx.wt} kg = ${d} mg${capped ? ` (capped at the ${max} mg max)` : ''}` + (v ? ` = ${rxMlText(v.ml)} mL` : '')
