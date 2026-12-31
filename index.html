@@ -9700,62 +9700,68 @@ function buildReferralPreview() {
   const o2 = document.getElementById('refer-o2').value.trim();
   const height = document.getElementById('refer-height').value.trim();
   const weight = document.getElementById('refer-weight').value.trim();
-  const vitals = [
-    bp ? 'BP: ' + bp : '',
-    temp ? 'Temp: ' + temp + ' °C' : '',
-    hr ? 'HR: ' + hr + ' bpm' : '',
-    rr ? 'RR: ' + rr + ' cpm' : '',
-    o2 ? 'O2 Sat: ' + o2 : '',
-    height ? 'Height: ' + height + ' cm' : '',
-    weight ? 'Weight: ' + weight + ' kg' : '',
-  ].filter(Boolean).join('\n');
   const latestPE = document.getElementById('refer-pe').value.trim();
   const referTo = document.getElementById('refer-to').value.trim();
   const reason = document.getElementById('refer-reason').value.trim();
   closeReferPrompt();
 
-  // tight = no blank line between rows (short one-liners); spaced = blank line between rows (multi-line fields)
-  const section = (title, rows, tight) => {
-    const body = rows.filter(Boolean);
-    if (!body.length) return [];
-    let spaced = body;
-    if (!tight) {
-      spaced = [];
-      body.forEach((r, i) => { spaced.push(r); if (i < body.length - 1) spaced.push(''); });
-    }
-    return [title.toUpperCase(), '-'.repeat(title.length), '', ...spaced, ''];
-  };
+  // Plain text that still reads well once pasted into a web form or a chat (no monospace, no
+  // underlines): CAPS heading with a colon, the text right under it, one blank line between sections.
+  // Short items sit on the heading line. Nothing is shortened — only blank lines inside a box go.
+  const clean = v => String(v || '').split('\n').map(l => l.replace(/\s+$/, '')).filter(l => l.trim()).join('\n');
+  // stamped log lines "— Dec 29, 08:15 AM: …" lose the leading dash (it reads as a stray symbol)
+  const unstamp = v => v.replace(/^[—–-]\s+(?=[A-Z][a-z]{2} \d)/gm, '');
+  const blocks = [];
+  const add = (title, v) => { v = clean(v); if (v) blocks.push(title.toUpperCase() + ':\n' + v); };
+  const addInline = (title, v) => { v = clean(v); if (v) blocks.push(title.toUpperCase() + ': ' + v); };
 
-  let lines = ['CASE SUMMARY FOR REFERRAL', '='.repeat(25), ''];
+  const ageSex = [p.age ? p.age + ' ' + ageUnitLabel(p) : '', p.sex || ''].filter(Boolean).join(', ');
+  const ward = wardMap[p.ward]?.label || p.ward || '';
+  blocks.push(['CASE SUMMARY FOR REFERRAL',
+    'Date: ' + fmtDate(localISO()),
+    referTo ? 'Referred to: ' + referTo : '',
+    'Referring physician: ' + (p.physician || '—')].filter(Boolean).join('\n'));
+  blocks.push(['PATIENT: ' + (p.name || '—') + (ageSex ? ', ' + ageSex : ''),
+    'Admitted: ' + fmtDate(p.date) + ' (hospital day ' + days(p.date) + ')' +
+      (ward || p.room ? ', ' + [ward, p.room].filter(Boolean).join(' / ') : '')].join('\n'));
+  add('Reason for referral', reason);
 
-  lines = lines.concat(section('Patient Information', [
-    'Patient: ' + (p.name || '—'),
-    'Age/Sex: ' + (p.age || '—') + (p.age ? ' ' + ageUnitLabel(p) : '') + ' / ' + (p.sex || '—'),
-    'Ward/Bed: ' + (wardMap[p.ward]?.label || p.ward || '—') + ' / ' + (p.room || '—'),
-    'Date Admitted: ' + fmtDate(p.date) + ' (Day ' + days(p.date) + ')',
-  ], true));
+  // the working diagnosis is the current one; the admitting one shows too only when it differs
+  const dx = clean(p.dx), admDx = clean(p.admDx);
+  const sameDx = dx && admDx && dx.replace(/\s+/g, ' ').toLowerCase() === admDx.replace(/\s+/g, ' ').toLowerCase();
+  add(dx ? 'Working diagnosis' : 'Admitting diagnosis', dx || admDx);
+  if (dx && admDx && !sameDx) add('Admitting diagnosis', admDx);
 
-  lines = lines.concat(section('History & Physical Examination',
-    HISTORY_FIELDS.map(([k,label]) => p[k] ? (label + ':\n' + p[k]) : '')
-  ));
+  const isShort = v => { v = clean(v); return v && !v.includes('\n') && v.length <= 80; };
+  HISTORY_FIELDS.filter(([k]) => k !== 'admDx').forEach(([k, label]) => {
+    if (k === 'pe') label = 'Physical exam on admission';
+    if (k === 'hpi') label = 'History of present illness';
+    if (k === 'pmh') label = 'Past medical history';
+    if (k === 'psh') label = 'Personal & social history';
+    (isShort(p[k]) && k !== 'pe' ? addInline : add)(label, p[k]);
+  });
+  addInline('Signs & symptoms', p.ss);
 
-  lines = lines.concat(section('Clinical Chart',
-    [['ss','Signs & Symptoms'],['dx','Working Diagnosis'],['labsOrdered','Labs Ordered/Pending'],['labs','Lab Results'],['meds','Medications/Orders'],['plan','Plan'],['remarks','Remarks']]
-      .map(([k,label]) => p[k] ? (label + ':\n' + expandIfMeds(k,p[k])) : '')
-      .concat(abxText(p) ? ['Antibiotics / Tracked Meds:\n' + abxText(p)] : [])
-  ));
+  // vitals on one line, the way they're written in a chart
+  const vitals = [
+    bp ? 'BP ' + bp + (/mm/i.test(bp) ? '' : ' mmHg') : '',
+    temp ? 'T ' + temp + (/°|c$/i.test(temp) ? '' : ' °C') : '',
+    hr ? 'HR ' + hr + (/bpm/i.test(hr) ? '' : ' bpm') : '',
+    rr ? 'RR ' + rr + (/cpm/i.test(rr) ? '' : ' cpm') : '',
+    o2 ? 'O2 sat ' + o2 + (/%/.test(o2) ? '' : '%') : '',
+  ].filter(Boolean).join(' | ');
+  const body = [weight ? 'Wt ' + weight + ' kg' : '', height ? 'Ht ' + height + ' cm' : ''].filter(Boolean).join(' | ');
+  add('Vital signs at referral', [vitals, body].filter(Boolean).join('\n'));
+  add('Physical exam at referral', latestPE);
 
-  lines = lines.concat(section('Latest Findings (at Referral)', [
-    vitals ? 'Vital Signs:\n' + vitals : '',
-    latestPE ? 'Physical Exam:\n' + latestPE : '',
-  ]));
+  add('Lab results', p.labs);
+  add('Labs pending', p.labsOrdered);
+  add('Medications / orders', unstamp(expandIfMeds('meds', p.meds || '')));
+  add('Antibiotics / tracked meds', abxText(p));
+  add('Plan', unstamp(expandIfMeds('plan', p.plan || '')));
+  add('Remarks', unstamp(expandIfMeds('remarks', p.remarks || '')));
 
-  lines = lines.concat(section('Referral Details', [
-    'Referring Physician: ' + (p.physician || '—'),
-    referTo ? 'Referred To: ' + referTo : '',
-    reason ? 'Reason for Referral:\n' + reason : '',
-  ], true));
-
+  const lines = [blocks.join('\n\n')];
   const text = lines.join('\n').trim();
   document.getElementById('refer-preview-text').value = text;
   document.getElementById('refer-preview-modal').classList.add('open');
