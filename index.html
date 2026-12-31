@@ -150,6 +150,10 @@ if ('serviceWorker' in navigator) {
   .switch.switch-green input:checked + .track::after{background:#34d399}
 
   /* OB / newborn tags */
+  .opd-pill{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.5px;color:var(--accent);background:rgba(79,126,248,.12);border:1px solid rgba(79,126,248,.45);padding:2px 8px;border-radius:10px;margin-top:5px;margin-left:5px}
+  .newpt-choice{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .newpt-choice .btn{padding:14px 10px;font-size:15px;justify-content:center}
+  .opd-match .opd-match-acts{display:flex;gap:6px;flex-shrink:0}
   .ob-pill{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.5px;color:var(--ob-c);background:var(--ob-bg);border:1px solid #5a3010;padding:2px 8px;border-radius:10px;margin-top:5px;margin-left:5px}
   .nb-pill{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.5px;color:var(--pedia-c);background:var(--pedia-bg);border:1px solid #0a3050;padding:2px 8px;border-radius:10px;margin-top:5px;margin-left:5px}
   .type-tabs{display:flex;gap:6px;flex-wrap:wrap}
@@ -559,10 +563,9 @@ if ('serviceWorker' in navigator) {
       <span class="status-text" id="conn-text">Connecting...</span>
       <button class="btn btn-green btn-sm hdr-compact" onclick="openPrintPreview()" title="Print Endorsement">🖨️<span class="btn-label-short">Endorse</span><span class="btn-label-full"> Print Endorsement</span></button>
       <button class="btn btn-outline btn-sm" id="rounds-toggle" onclick="toggleRoundsView()" title="Rounds Mode">🩺<span class="btn-label-short">Rounds</span><span class="btn-label-full"> Rounds</span></button>
-      <button class="btn btn-outline btn-sm" id="opd-toggle" onclick="toggleOpdView()" title="OPD consultations (not admitted)">🏥<span class="btn-label-short">OPD</span><span class="btn-label-full"> OPD</span></button>
       <button class="btn btn-outline btn-sm" id="discharged-toggle" onclick="toggleDischargedView()" title="Archive">🗄️<span class="btn-label-short">Archive</span><span class="btn-label-full"> Archive</span></button>
       <button class="btn btn-outline btn-sm hdr-compact" id="medabbrev-toggle" onclick="openMedAbbrevModal()" title="Medication Abbreviations">💊<span class="btn-label-short">Abbrev</span><span class="btn-label-full"> Med Abbrev.</span></button>
-      <button class="btn btn-primary" onclick="openAdmitModal()" title="Admit Patient">+<span class="btn-label-short">Admit</span><span class="btn-label-full"> Admit Patient</span></button>
+      <button class="btn btn-primary" id="newpt-btn" onclick="openNewPatient()" title="New patient: OPD consult or admit">+<span class="btn-label-short">Patient</span><span class="btn-label-full"> New Patient</span></button>
       <button class="btn btn-outline btn-sm" onclick="doLogout()" title="Sign Out">🔒<span class="btn-label-short">Sign out</span><span class="btn-label-full"> Sign Out</span></button>
     </div>
   </header>
@@ -648,7 +651,8 @@ if ('serviceWorker' in navigator) {
           <button type="button" class="clear-btn" title="Clear search" onclick="clearSearch('opd-search',renderOpd)">×</button>
         </div>
         <button type="button" class="btn btn-outline btn-sm" onclick="searchAllOpd()" title="Search every OPD patient ever seen, not just the most recent 500">🔎<span class="btn-label-short">All</span><span class="btn-label-full"> Search All OPD</span></button>
-        <button type="button" class="btn btn-primary btn-sm" onclick="openOpdModal()">＋ New consult</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="openNewPatient()">＋ New patient</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="setView('census')">← Census</button>
         <div style="font-size:12px;color:var(--text3)" id="opd-count"></div>
       </div>
       <div id="opd-container"></div>
@@ -1127,9 +1131,33 @@ if ('serviceWorker' in navigator) {
 </div>
 
 <!-- Rx (prescription) — review the items read from the orders, then print A6 slips -->
+<!-- New patient — one door for OPD consults and admissions: type the name, see who they are, then Consult or Admit -->
+<div class="modal-overlay" id="newpt-modal">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-header">
+      <div class="modal-title">＋ New Patient</div>
+      <button class="modal-close" onclick="closeNewPatient()">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group full">
+        <label>Full Name</label>
+        <input type="text" id="np-name" placeholder="Last, First MI — type to find OPD records and past admissions" autocomplete="off" oninput="autoSpaceCommas(this); newPatientInput()">
+      </div>
+      <div id="np-matches"></div>
+      <div class="newpt-choice">
+        <button type="button" class="btn btn-outline" onclick="newPatientGo('opd')">🏥 OPD consult</button>
+        <button type="button" class="btn btn-primary" onclick="newPatientGo('admit')">🛏️ Admit to ward</button>
+      </div>
+      <div style="text-align:center;margin-top:14px">
+        <button type="button" class="btn btn-outline btn-sm" onclick="closeNewPatient(); setView('opd')">🏥 OPD patients list</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- OPD Consultation Modal — a person's record (kept for return visits) + one SOAP visit -->
 <div class="modal-overlay" id="opd-modal">
-  <div class="modal" style="max-width:600px">
+  <div class="modal">
     <div class="modal-header">
       <div class="modal-title" id="opd-modal-title">🏥 OPD Consultation</div>
       <button class="modal-close" onclick="closeOpdModal()">×</button>
@@ -1174,7 +1202,7 @@ if ('serviceWorker' in navigator) {
           <input type="text" id="o-comorb" placeholder="e.g. HTN, T2DM">
         </div>
         <div class="form-group full">
-          <label>Past History / Maintenance Meds</label>
+          <div class="label-row"><label>Past Medical History (PMH) / Maintenance Meds</label><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="copyHistoryField('o-history')">📋 Copy</button></div>
           <textarea id="o-history" placeholder="Past illnesses, surgeries, maintenance medicines..."></textarea>
         </div>
       </div>
@@ -1191,15 +1219,15 @@ if ('serviceWorker' in navigator) {
           <select id="o-by"></select>
         </div>
         <div class="form-group full">
-          <label>S — Chief Complaint</label>
+          <div class="label-row"><label>Chief Complaint</label><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="copyHistoryField('o-cc')">📋 Copy</button></div>
           <input type="text" id="o-cc" placeholder="e.g. Cough x 5 days">
         </div>
         <div class="form-group full">
-          <label>S — History of Present Illness</label>
+          <div class="label-row"><label>History of Present Illness (HPI)</label><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="copyHistoryField('o-hpi')">📋 Copy</button></div>
           <textarea id="o-hpi" placeholder="Onset, course, associated symptoms, meds taken..."></textarea>
         </div>
         <div class="form-group full">
-          <label>O — Vital Signs</label>
+          <label>Vital Signs</label>
           <div class="opd-vitals">
             <input type="text" id="o-bp" placeholder="BP" title="Blood pressure (mmHg)">
             <input type="text" id="o-hr" inputmode="numeric" placeholder="HR" title="Heart rate (bpm)">
@@ -1211,21 +1239,28 @@ if ('serviceWorker' in navigator) {
           </div>
         </div>
         <div class="form-group full">
-          <label>O — Physical Exam</label>
+          <div class="label-row"><label>Physical Examination (PE)</label><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="copyHistoryField('o-pe')">📋 Copy</button></div>
           <textarea id="o-pe" placeholder="Pertinent findings..."></textarea>
         </div>
         <div class="form-group full">
-          <label>O — Lab Results Brought</label>
-          <textarea id="o-labs" placeholder="Results of labs done before this visit..."></textarea>
-        </div>
-        <div class="form-group full">
-          <label>A — Diagnosis / Assessment</label>
+          <div class="label-row"><label>Diagnosis / Assessment</label><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="copyHistoryField('o-dx')">📋 Copy</button></div>
           <textarea id="o-dx" placeholder="Working diagnosis"></textarea>
           <input type="text" id="dxsearch-o-dx" placeholder="Search ICD-10 diagnosis..." oninput="renderDxPicker('o-dx')" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomDx('o-dx');}">
           <div class="dx-picker-box" id="dxlist-o-dx"></div>
         </div>
         <div class="form-group full">
-          <div class="label-row"><label>P — Medicines</label>
+          <label>Labs Ordered / Pending</label>
+          <input type="text" id="o-labs-picker-search" placeholder="Search or add a lab test..." oninput="renderLabsPicker()" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomLabFromSearch();}">
+          <div class="labs-picker-box" id="o-labs-picker-list"></div>
+          <div class="labs-pending-box" id="o-labs-pending-list"></div>
+          <textarea id="o-labsOrdered" style="display:none"></textarea>
+        </div>
+        <div class="form-group full">
+          <div class="label-row"><label>Lab Results</label><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="copyHistoryField('o-labs')">📋 Copy</button></div>
+          <textarea id="o-labs" placeholder="Results brought to this visit — CBC, chemistry, imaging..."></textarea>
+        </div>
+        <div class="form-group full">
+          <div class="label-row"><label>Medications</label>
             <span style="display:flex;gap:6px">
               <button type="button" class="btn btn-outline btn-sm" tabindex="-1" id="opd-repeat-btn" onclick="opdRepeatLastRx()" title="Copy the medicines from this patient's last visit" style="display:none">↻ Repeat last Rx</button>
               <button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="openDrugDbModal()" title="See, add or remove medicines in the drug list">📚 Drug list</button>
@@ -1234,14 +1269,7 @@ if ('serviceWorker' in navigator) {
           <div id="o-meds-preview" class="meds-preview" style="display:none"></div>
         </div>
         <div class="form-group full">
-          <label>P — Labs / Imaging Requested</label>
-          <input type="text" id="o-labs-picker-search" placeholder="Search or add a lab test..." oninput="renderLabsPicker()" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomLabFromSearch();}">
-          <div class="labs-picker-box" id="o-labs-picker-list"></div>
-          <div class="labs-pending-box" id="o-labs-pending-list"></div>
-          <textarea id="o-labsOrdered" style="display:none"></textarea>
-        </div>
-        <div class="form-group full">
-          <label>P — Plan / Advice</label>
+          <div class="label-row"><label>Plan / Advice</label><button type="button" class="btn btn-outline btn-sm" tabindex="-1" onclick="copyHistoryField('o-plan')">📋 Copy</button></div>
           <textarea id="o-plan" placeholder="Advice, referrals, procedures..."></textarea>
         </div>
         <div class="form-group">
@@ -1255,6 +1283,7 @@ if ('serviceWorker' in navigator) {
       <button class="btn btn-outline" onclick="openRxFromOpd()" title="Print prescriptions (A6) for this visit's medicines">℞ Rx</button>
       <button class="btn btn-outline" onclick="openReqFromOpd()" title="Print Lab / Imaging request slips (A6) for this visit's labs">🧪 Lab/Imaging</button>
       <button class="btn btn-outline" onclick="openIhomisFromOpd()" title="Copy this consult (History, PE, Diagnosis, Plan) to iHOMIS one line at a time">📋 Notes → iHOMIS</button>
+      <button class="btn btn-outline" id="opd-admit-btn" onclick="opdAdmitNow()" title="Save this consult, then open the Admit form already written from it">🛏️ Admit</button>
       </div>
       <button class="btn btn-outline footer-cancel" onclick="closeOpdModal()">Cancel</button>
       <button class="btn btn-primary" id="opd-save-btn" onclick="saveOpd()">Save Consult</button>
@@ -4153,9 +4182,6 @@ function setView(view) {   // view = 'census' | 'discharged' | 'rounds' | 'opd'
   const enteringOpd = !showingOpd && view === 'opd', leavingOpd = showingOpd && view !== 'opd';
   showingOpd = view === 'opd';
   document.getElementById('opd-view').style.display = view === 'opd' ? '' : 'none';
-  const obtn = document.getElementById('opd-toggle');
-  obtn.classList.toggle('btn-primary', view === 'opd');
-  obtn.classList.toggle('btn-outline', view !== 'opd');
   if (enteringOpd) loadOpdIfNeeded();
   if (leavingOpd) unloadOpd();
   document.getElementById('census-view').style.display = view === 'census' ? '' : 'none';
@@ -4398,7 +4424,7 @@ function renderRounds() {
           <div style="min-width:0">
             <div class="patient-name">${esc(p.name||'Unknown')}</div>
             <div class="patient-meta">${demoLine(p)}${demoLine(p)?' · ':''}${fmtDate(p.date)} · Day ${days(p.date)}</div>
-            ${p.priority?'<span class="priority-pill">⚡ PRIORITY</span> ':''}${p.mgh?'<span class="mgh-pill">🏠 MGH</span>':''}${p.admitType==='parturient'?'<span class="ob-pill">🤰 PARTURIENT</span>':''}${p.admitType==='newborn'?'<span class="nb-pill">👶 NEWBORN</span>':''}${pill}
+            ${p.priority?'<span class="priority-pill">⚡ PRIORITY</span> ':''}${p.mgh?'<span class="mgh-pill">🏠 MGH</span>':''}${p.admitType==='parturient'?'<span class="ob-pill">🤰 PARTURIENT</span>':''}${p.admitType==='newborn'?'<span class="nb-pill">👶 NEWBORN</span>':''}${p.fromOpd?.date?`<span class="opd-pill" title="Admitted from an OPD consult">🏥 FROM OPD ${esc(fmtDate(p.fromOpd.date))}</span>`:''}${pill}
           </div>
           <div class="room-badge ${c}">${esc(p.room||wardMap[p.ward]?.label||'—')}</div>
         </div>
@@ -8461,7 +8487,7 @@ function renderPatients() {
           <div style="min-width:0">
             <div class="patient-name">${esc(p.name||'Unknown')}</div>
             <div class="patient-meta">${demoLine(p)}${demoLine(p)?' · ':''}${fmtDate(p.date)}</div>
-            ${p.priority?'<span class="priority-pill">⚡ PRIORITY</span>':''}${p.mgh?'<span class="mgh-pill">🏠 MGH</span>':''}${p.admitType==='parturient'?'<span class="ob-pill">🤰 PARTURIENT</span>':''}${p.admitType==='newborn'?'<span class="nb-pill">👶 NEWBORN</span>':''}${noHistory?'<span class="no-history-pill">⚠ NO HISTORY</span>':''}
+            ${p.priority?'<span class="priority-pill">⚡ PRIORITY</span>':''}${p.mgh?'<span class="mgh-pill">🏠 MGH</span>':''}${p.admitType==='parturient'?'<span class="ob-pill">🤰 PARTURIENT</span>':''}${p.admitType==='newborn'?'<span class="nb-pill">👶 NEWBORN</span>':''}${p.fromOpd?.date?`<span class="opd-pill" title="Admitted from an OPD consult">🏥 FROM OPD ${esc(fmtDate(p.fromOpd.date))}</span>`:''}${noHistory?'<span class="no-history-pill">⚠ NO HISTORY</span>':''}
           </div>
           <div class="room-badge ${c}">${esc(p.room||wardMap[p.ward]?.label||'—')}</div>
         </div>
@@ -8518,6 +8544,7 @@ function scrollModalTop(modalId) {
   setTimeout(reset, 60);
 }
 function openAdmitModal() {
+  admitOpdRef = null;
   document.getElementById('modal-title').textContent = 'Admit New Patient';
   document.getElementById('edit-id').value = '';
   clearForm();
@@ -8796,6 +8823,7 @@ async function savePatientNow() {
   } else {
     const old = patients[existingId] || {};
     if (old.admittedAt) data.admittedAt = old.admittedAt;
+    if (old.fromOpd) data.fromOpd = old.fromOpd;
     // the admitting-orders snapshot is edited from the History modal, not here — carry it through
     ADMIT_ORDER_SNAPSHOT_PAIRS.forEach(([,snap]) => { if (old[snap]) data[snap] = old[snap]; });
   }
@@ -8804,7 +8832,14 @@ async function savePatientNow() {
   if (existingId && !patients[existingId]) {
     showToast('⚠️ Not saved — this patient was discharged on another device. Find them in the Archive.', 5000); return;
   }
-  if (queueSave(existingId ? { kind: 'set', id, data, name } : { kind: 'multi', updates: { ['patients/' + id]: data }, name })) {
+  // admitted from an OPD consult: the chart remembers the consult, and the OPD record lists this admission
+  const newUpd = { ['patients/' + id]: data };
+  if (!existingId && admitOpdRef?.pid) {
+    data.fromOpd = { pid: admitOpdRef.pid, vid: admitOpdRef.vid || '', date: admitOpdRef.date || '' };
+    newUpd[`opdPatients/${admitOpdRef.pid}/admLinks/${id}`] = true;
+    if (admitOpdIndex?.[admitOpdRef.pid]) admitOpdIndex[admitOpdRef.pid] = applyUpd(admitOpdIndex[admitOpdRef.pid], { ['admLinks/' + id]: true });
+  }
+  if (queueSave(existingId ? { kind: 'set', id, data, name } : { kind: 'multi', updates: newUpd, name })) {
     // kept — nothing more to do here
   } else if (existingId) {
     // same guard for the Edit form: Save on a chart someone else discharged meanwhile must not
@@ -8816,7 +8851,8 @@ async function savePatientNow() {
       else { showToast(live === null ? '⚠️ Not saved — no connection. Check the internet and Save again.'
         : '⚠️ Not saved — this patient was discharged on another device. Find them in the Archive.', 5000); return; }
     }
-  } else await db.ref('patients/'+id).set(data);
+  } else await db.ref().update(newUpd);
+  if (!existingId) admitOpdRef = null;
   medLearn(id, data, data.meds);
   if (data.motherId) await syncMotherDx(data.motherId, id, data);
   if (existingId) {
@@ -9550,11 +9586,12 @@ function renderOpd() {
   if (!list.length) {
     box.innerHTML = banner + `<div class="empty-state"><div class="empty-icon">🏥</div>
       <div class="empty-title">${q ? 'No matching OPD patients' : 'No OPD consultations yet'}</div>
-      <div style="font-size:13px;color:var(--text3)">${q && !opdAllResults ? 'Not among the recent ones — <a href="#" onclick="searchAllOpd();return false">search all OPD records</a>, or add a new consult.' : 'Press ＋ New consult to see an outpatient. Their record is kept for return visits.'}</div></div>`;
+      <div style="font-size:13px;color:var(--text3)">${q && !opdAllResults ? 'Not among the recent ones — <a href="#" onclick="searchAllOpd();return false">search all OPD records</a>, or add a new consult.' : 'Press ＋ New Patient, then OPD consult. Their record is kept for return visits.'}</div></div>`;
     return;
   }
   box.innerHTML = banner + '<div class="patients-grid">' + list.map(p => {
     const meta = [opdAgeText(p), p.sex || ''].filter(Boolean).join(' ');
+    const ward = opdOnWardAdm(p);
     return `<div class="patient-card" style="cursor:pointer" onclick="openOpdModal('${esc(p.id)}')">
       <div class="card-top"><div style="min-width:0">
         <div class="patient-name">${esc(p.name)}</div>
@@ -9566,6 +9603,8 @@ function renderOpd() {
       <div class="card-actions">
         <button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openOpdModal('${esc(p.id)}')">＋ New visit</button>
         <button class="btn btn-outline btn-sm" onclick="event.stopPropagation();openOpdModal('${esc(p.id)}', 'last')">📜 Last visit</button>
+        ${ward ? `<button class="btn btn-outline btn-sm" onclick="event.stopPropagation();openEditModal('${esc(ward)}')" title="Admitted now — open the chart">🛏️ On the ward</button>`
+          : `<button class="btn btn-outline btn-sm" onclick="event.stopPropagation();admitFromOpd('${esc(p.id)}', 'last')" title="Admit, with the Admit form written from the last visit">🛏️ Admit</button>`}
       </div></div>`;
   }).join('') + '</div>';
 }
@@ -9899,13 +9938,14 @@ async function saveOpd() {
     if (!isNewVisit && opdJustSaved !== vid) {
       closeOpdModal();
       showToast('✓ Visit updated');
-      return;
+      return true;
     }
     opdJustSaved = vid;
     setOpdCancelLabel('Close');
     document.getElementById('opd-modal-title').textContent = '✓ Saved — ' + name;
     renderOpdPast();
     showToast((isNewPt ? '✓ OPD patient and consult saved' : (isNewVisit ? '✓ Consult saved' : '✓ Changes saved')) + ' — now ℞ Rx, Lab/Imaging, Notes → iHOMIS, then Close', 4000);
+    return true;
   } catch (e) {
     showToast('⚠️ Could not save the consult' + (/permission/i.test(e?.code || e?.message || '') ? ' — the database refused (permission denied)' : ' — check your connection'), 5000);
   } finally {
@@ -9973,7 +10013,9 @@ async function admitUseOpd(pid) {
   const a = opdAgeOf(p);
   admitFillWho(p.name, p.sex, a.age, a.ageUnit);
   let last = null;
+  admitOpdRef = { pid, vid: '', date: '' };
   try { last = opdVisitList((await db.ref('opdVisits/' + pid).once('value')).val() || {})[0] || null; } catch (e) {}
+  if (last && admitOpdRef?.pid === pid) admitOpdRef = { pid, vid: last.id, date: last.date || '' };
   admitAddPmh([p.comorb && 'Comorbidities: ' + p.comorb, p.allergies && 'Allergies: ' + p.allergies, p.history,
     last && `Last OPD visit (${fmtDate(last.date)}): ${[last.dx, last.meds && 'Rx: ' + medLinesOf(expandMeds(last.meds)).join('; ')].filter(Boolean).join(' — ')}`]);
   if (last?.weight && !document.getElementById('f-weight').value) admitSetField('f-weight', last.weight);
@@ -9992,6 +10034,125 @@ function admitUseArchive(id) {
   admitAddPmh([`${opdAdmWhen(a)}: ${a.dx || '—'}`, a.pmh, a.homeMeds && 'Home meds: ' + medLinesOf(expandMeds(a.homeMeds)).join('; ')]);
   if (a.psh && !document.getElementById('f-psh').value.trim()) admitSetField('f-psh', a.psh);
   showToast('✓ Filled in from the earlier admission — check the details');
+}
+
+/* ---- one door: ＋ New Patient — type the name, see their OPD record / admissions, then Consult or Admit ----
+   OPD records (opdPatients/opdVisits) and admissions (patients/discharged) stay where they are; they are
+   linked both ways: a chart admitted from a consult keeps fromOpd {pid, vid, date}, and the OPD record
+   lists the admission in admLinks. Nothing old is moved or rewritten. */
+let admitOpdRef = null;   // the OPD consult the admission being written comes from
+const NP_RECENT_DAYS = 3;
+function openNewPatient() {
+  document.getElementById('np-name').value = '';
+  document.getElementById('newpt-modal').classList.add('open');
+  newPatientInput();
+  if (!admitOpdIndex && !opdLoaded) admitLoadOpdIndex().then(() => newPatientInput());
+  setTimeout(() => document.getElementById('np-name')?.focus(), 50);
+}
+function closeNewPatient() { document.getElementById('newpt-modal').classList.remove('open'); }
+function opdOnWardAdm(p) { return Object.keys(p?.admLinks || {}).find(id => isRealPatient(patients?.[id])) || ''; }
+function newPatientInput() {
+  const box = document.getElementById('np-matches');
+  const q = opdNameTokens(document.getElementById('np-name').value);
+  const head = t => `<div style="font-size:11px;color:var(--text3);padding:6px 8px 2px">${t}</div>`;
+  const opdRow = p => {
+    const ward = opdOnWardAdm(p);
+    return `<div class="opd-match" style="cursor:default"><span>🏥 <b>${esc(p.name)}</b> <small>${esc([[opdAgeText(p), p.sex ? p.sex[0] : ''].filter(Boolean).join(' '), p.lastDx, p.lastVisit && 'OPD ' + fmtDate(p.lastVisit)].filter(Boolean).join(' · '))}</small></span>
+      <span class="opd-match-acts"><button type="button" class="btn btn-outline btn-sm" onclick="npOpdVisit('${esc(p.id)}')">＋ Visit</button>${ward
+        ? `<button type="button" class="btn btn-outline btn-sm" onclick="closeNewPatient();openEditModal('${esc(ward)}')">🛏️ On ward</button>`
+        : `<button type="button" class="btn btn-primary btn-sm" onclick="npAdmitOpd('${esc(p.id)}')">🛏️ Admit</button>`}</span></div>`;
+  };
+  const opdAll = Object.entries(admitOpdRecords()).map(([id, p]) => ({ ...p, id })).filter(p => p && p.name);
+  if (!q.length || q.join('').length < 3) {
+    // nothing typed yet: the people seen at OPD in the last few days, ready to admit
+    const since = Date.now() - NP_RECENT_DAYS * 86400000;
+    const recent = opdAll.filter(p => (p.lastVisitAt || 0) >= since - 43200000).sort((a, b) => (b.lastVisitAt || 0) - (a.lastVisitAt || 0)).slice(0, 8);
+    box.innerHTML = recent.length ? `<div class="opd-matches">${head(`Seen at OPD in the last ${NP_RECENT_DAYS} days:`)}${recent.map(opdRow).join('')}</div>` : '';
+    return;
+  }
+  if (!opdAdmIndex) opdLoadAdmIndex().then(() => newPatientInput());
+  const opd = opdAll.filter(p => opdNameHit(q, p.name)).sort((a, b) => (b.lastVisitAt || 0) - (a.lastVisitAt || 0)).slice(0, 5);
+  const ward = Object.entries(patients || {}).filter(([, p]) => isRealPatient(p) && p.name && opdNameHit(q, p.name)).slice(0, 3);
+  const adm = (opdAdmIndex || []).filter(a => !patients?.[a.id] && opdNameHit(q, a.name))
+    .sort((a, b) => (b.dischargedAt || 0) - (a.dischargedAt || 0)).slice(0, 4);
+  if (!opd.length && !ward.length && !adm.length) {
+    box.innerHTML = `<div style="font-size:12px;color:var(--text3);padding:6px 2px">No OPD record or admission under this name — a new patient.</div>`; return;
+  }
+  box.innerHTML = '<div class="opd-matches">' +
+    (ward.length ? head('On the census now:') + ward.map(([id, p]) =>
+      `<div class="opd-match" style="cursor:default"><span>🛏️ <b>${esc(p.name)}</b> <small>${esc([wardMap[p.ward]?.label || p.ward, p.room, 'since ' + fmtDate(p.date)].filter(Boolean).join(' · '))}</small></span>
+        <span class="opd-match-acts"><button type="button" class="btn btn-outline btn-sm" onclick="closeNewPatient();openEditModal('${esc(id)}')">Open</button></span></div>`).join('') : '') +
+    (opd.length ? head('OPD records:') + opd.map(opdRow).join('') : '') +
+    (adm.length ? head('Admitted before:') + adm.map(a =>
+      `<div class="opd-match" style="cursor:default"><span>🗄️ <b>${esc(a.name)}</b> <small>${esc([a.dx, opdAdmWhen(a)].filter(Boolean).join(' · '))}</small></span>
+        <span class="opd-match-acts"><button type="button" class="btn btn-outline btn-sm" onclick="npConsultAdm('${esc(a.id)}')">🏥 Consult</button><button type="button" class="btn btn-primary btn-sm" onclick="npAdmitAdm('${esc(a.id)}')">🛏️ Admit</button></span></div>`).join('') : '') +
+    '</div>';
+}
+function npTypedName() { return formatName(document.getElementById('np-name').value || ''); }
+function newPatientGo(where) {
+  const name = npTypedName();
+  closeNewPatient();
+  if (where === 'opd') {
+    openOpdModal();
+    if (name) { opdSet('name', name); opdNameInput(); }
+  } else {
+    openAdmitModal();
+    if (name) { admitSetField('f-name', name); admitNameInput(); }
+  }
+}
+function npOpdVisit(pid) {
+  closeNewPatient();
+  if (!opdPatients[pid] && admitOpdIndex?.[pid]) opdPatients = { ...opdPatients, [pid]: admitOpdIndex[pid] };
+  openOpdModal(pid);
+}
+function npAdmitOpd(pid) { closeNewPatient(); admitFromOpd(pid, 'last'); }
+function npConsultAdm(id) { closeNewPatient(); openOpdModal(); opdUseAdmission('a:' + id); }
+function npAdmitAdm(id) { closeNewPatient(); openAdmitModal(); admitUseArchive(id); }
+
+// Admit straight from an OPD consult: the admit form opens already written from that visit
+async function opdAdmitNow() {
+  if (!opdVal('name')) { showToast('⚠️ Enter the patient name first'); return; }
+  if (!(await saveOpd())) return;          // the consult is kept first, so the admission can point to it
+  const { pid, vid } = opdCur;
+  if (!pid || !vid) return;
+  const who = opdFormPatient();
+  closeOpdModal();
+  admitFromOpd(pid, vid, { ...who, comorb: opdVal('comorb'), allergies: opdVal('allergies'), history: opdVal('history') });
+}
+async function admitFromOpd(pid, vid, person) {
+  let p = person || opdPatients[pid] || admitOpdRecords()[pid];
+  let visits = opdCur?.pid === pid ? opdCur.visits : null;
+  if (!p || !visits) showToast('Loading the OPD consult…');
+  try {
+    const wait = pr => Promise.race([pr, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 8000))]);
+    if (!p) p = (await wait(db.ref('opdPatients/' + pid).once('value'))).val();
+    if (!visits) visits = { ...((await wait(db.ref('opdVisits/' + pid).once('value'))).val() || {}), ...(applyOutboxTo('opdVisits', {})[pid] || {}) };
+  } catch (e) { visits = visits || applyOutboxTo('opdVisits', {})[pid] || {}; }
+  if (!p || !p.name) { showToast('⚠️ Could not load the OPD record — check your connection'); return; }
+  const list = opdVisitList(visits);
+  const v = (vid === 'last' ? list[0] : list.find(x => x.id === vid)) || {};
+  openAdmitModal();
+  const a = opdAgeOf(p);
+  admitFillWho(p.name, p.sex, a.age, a.ageUnit);
+  const set = (id, val) => { if (val && !document.getElementById(id).value.trim()) admitSetField(id, val); };
+  set('f-weight', v.weight); set('f-height', v.height);
+  set('f-cc', v.cc); set('f-hpi', v.hpi);
+  admitAddPmh([p.comorb && 'Comorbidities: ' + p.comorb, p.allergies && 'Allergies: ' + p.allergies, p.history]);
+  const vitals = [v.bp && 'BP ' + v.bp, v.hr && 'HR ' + v.hr, v.rr && 'RR ' + v.rr, v.temp && 'T ' + v.temp, v.spo2 && 'SpO₂ ' + v.spo2 + '%'].filter(Boolean).join(', ');
+  set('f-pe', [vitals && 'VS: ' + vitals, v.pe].filter(Boolean).join('\n'));
+  set('f-admDx', v.dx);
+  if (v.labs) {
+    set('f-labs', v.labs);
+    document.getElementById('f-labs').style.display = '';
+    document.getElementById('labs-results-toggle-btn').textContent = '▾ Hide Lab Results';
+  }
+  const labs = v.id ? opdVisitLabs(v) : [];
+  if (labs.length) { initLabsPicker('f', labs); const t = document.getElementById('f-labsOrdered'); if (t) t.value = labs.join(', '); }
+  if (v.meds) { set('f-meds', v.meds); updateMedsPreview('f-meds', 'f-meds-preview'); }
+  renderDxPicker('f-admDx');
+  admitOpdRef = { pid, vid: v.id || '', date: v.date || '' };
+  document.getElementById('modal-title').textContent = '🛏️ Admit from OPD — ' + p.name;
+  showToast(v.id ? `✓ Filled in from the OPD consult of ${fmtDate(v.date)} — add the ward, bed and IVF` : '✓ Filled in from the OPD record — check the details', 4500);
 }
 
 let toastTimer = null;
