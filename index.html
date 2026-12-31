@@ -2290,6 +2290,70 @@ const MED_NB_SEEDS = [
 ];
 // most a single pediatric dose may come to, whatever the weight (mg) — the adult dose
 const MED_PED_MAX_MG = { 'Paracetamol': 500, 'Cetirizine': 10 };
+// tablet / capsule strengths a child's tablet order may be written in, so a weight-based dose lands on a real tablet
+// ("Cetirizine 10 mg tab, ½ tab", never "Cetirizine 4 mg tab"). From the Philippine National Formulary (PNF-EML 2022);
+// Cetirizine 10 mg = what the hospital has (Kim). cap = capsule, whole = not to be split (chewable / coated / capsule).
+// A drug not listed here goes by the tablets / capsules in the drug list.
+const MED_TAB_STRENGTHS = {
+  'Paracetamol': [500], 'Ibuprofen': [200, 400], 'Mefenamic acid': { s: [250, 500], cap: true },
+  'Cetirizine': [10], 'Loratadine': [10], 'Chlorphenamine': [4], 'Diphenhydramine': { s: [25, 50], cap: true },
+  'Montelukast': { s: [4, 5, 10], whole: true },
+  'Amoxicillin': { s: [250, 500], cap: true }, 'Co-amoxiclav': { s: [625, 1000], whole: true },
+  'Cefuroxime': { s: [500], whole: true }, 'Cefalexin': { s: [500], cap: true }, 'Cefixime': { s: [200, 400], cap: true },
+  'Azithromycin': { s: [250, 500], whole: true }, 'Clarithromycin': { s: [250, 500], whole: true }, 'Metronidazole': [250, 500],
+  'Nitrofurantoin': { s: [50, 100], cap: true },
+  'Prednisone': [5, 10, 20], 'Methylprednisolone': [4, 16], 'Dexamethasone': [0.5, 0.75, 3, 4],
+  'Domperidone': [10], 'Ranitidine': [150, 300], 'Omeprazole': { s: [20, 40], cap: true }, 'Ondansetron': [8],
+  'Loperamide': { s: [2], cap: true }, 'Ascorbic acid': [100, 500],
+  'Phenobarbital': [15, 30, 60, 90], 'Furosemide': [20, 40], 'Propranolol': [10, 40], 'Captopril': [25, 50],
+};
+// a strength as mg ("10 mg" → 10, "1 g" → 1000, "500 mcg" → 0.5); 0 for combinations / IU / none
+function medMgOf(s) {
+  const m = String(s || '').trim().match(/^(\d+(?:\.\d+)?)\s*(mg|mcg|g|gm)$/i);
+  if (!m) return 0;
+  const u = m[2].toLowerCase();
+  return parseFloat(m[1]) * (u === 'mcg' ? 0.001 : u === 'g' || u === 'gm' ? 1000 : 1);
+}
+// the real tablets / capsules of a drug → [{ mg, unit: 'tab' | 'cap', split }]
+function medSolidsOf(gen) {
+  const row = MED_TAB_STRENGTHS[gen];
+  if (row) {
+    const r = Array.isArray(row) ? { s: row } : row, unit = r.cap ? 'cap' : 'tab';
+    return r.s.map(mg => ({ mg, unit, split: unit === 'tab' && !r.whole }));
+  }
+  const out = [];
+  (drugIndex().groups.get(gen) || []).forEach(d => {
+    const unit = d.f === 'Tablet' ? 'tab' : d.f === 'Capsule' ? 'cap' : '', mg = medMgOf(d.s);
+    if (unit && mg && !out.some(x => x.mg === mg && x.unit === unit)) out.push({ mg, unit, split: unit === 'tab' });
+  });
+  return out;
+}
+// the real tablet + count closest to a dose: 4 mg Cetirizine → ½ of the 10 mg tab. Whole, ½ or 2 tabs; never over the
+// max dose. null when nothing comes within half the dose either way (the child is too small for the tablet: give a syrup).
+function medSolidPick(gen, d, max) {
+  let best = null;
+  medSolidsOf(gen).forEach(x => [0.5, 1, 2].forEach(n => {
+    if (n === 0.5 && !x.split) return;
+    const tot = x.mg * n;
+    if (max && tot > max + 1e-9) return;
+    const score = Math.abs(tot - d) / d + (n !== 1 ? 0.04 : 0);
+    if (Math.abs(tot - d) / d <= 0.5 && (!best || score < best.score)) best = { ...x, n, tot, score };
+  }));
+  return best;
+}
+// "{D} tab, 1 tab" (or "{D} cap", "{D}mg 1 tab") in a child's learned tablet order — the strength and count to fill in
+const MED_SOLID_TPL = /\{D\}(?:\s*mg(?![a-z\/]))?\s*(?:(tabs?|tablets?|caps?|capsules?)\b\.?)?\s*,?\s*(?:(\d+(?:\.\d+)?|½|1\/2)\s*(tabs?|tablets?|caps?|capsules?)\b\.?)?/i;
+function medSolidTpl(t) { const m = String(t || '').match(MED_SOLID_TPL); return m && (m[1] || m[3]) ? m : null; }
+function medSolidFor(o, wt) {
+  if (!medSolidTpl(o.t)) return undefined;
+  const h = findDrugIn(o.t), d = medDoseFor(o, wt);
+  if (!h || !d || !medSolidsOf(h.gen).length) return undefined;   // no known tablet — left as before
+  return medSolidPick(h.gen, d, medMaxMg(o.t)) || null;
+}
+function medSolidText(p) {
+  const mg = p.mg >= 1 ? String(p.mg) : String(+p.mg.toFixed(3));
+  return `${mg} mg ${p.unit}, ${p.n === 0.5 ? '½' : p.n} ${p.unit}${p.n > 1 ? 's' : ''}`;
+}
 function medKey(o) { return (o.ped ? 'p_' : 'a_') + medHash(medNorm(o.t) + (o.mgkg ? '|' + o.mgkg : '')); }
 const MED_DX_STOP = new Set(['type','with','and','the','for','not','unspecified','stage','due','secondary','left','right','mild',
   'moderate','severe','risk','high','low','acute','chronic','unspecified','without','other','site','ii','iii','etc']);
@@ -2346,8 +2410,11 @@ function medOrderFromLine(line, ctx) {
   }
   // a strength isn't a dose: "Cetirizine 5mg/5ml" (a syrup the drug list doesn't have yet) is never scaled by weight
   if (ctx.ped && ctx.wt && dose && dose.u === 'mg' && dose.v > 0 && !/^\s*\//.test(t.slice(t.indexOf(dose.text) + dose.text.length))) {
-    const mgkg = medNiceMgKg(dose.v / ctx.wt);
     const at = t.indexOf(dose.text);
+    // a tablet order's dose is its strength × the count: "Cetirizine 10 mg tab, ½ tab" = 5 mg
+    const cnt = t.slice(at + dose.text.length).match(/^\s*(?:tabs?|tablets?|caps?|capsules?)?\s*,?\s*(\d+(?:\.\d+)?|½|1\/2)\s*(?:tabs?|tablets?|caps?|capsules?)\b/i);
+    const n = cnt ? (/½|1\/2/.test(cnt[1]) ? 0.5 : parseFloat(cnt[1])) : 1;
+    const mgkg = medNiceMgKg(dose.v * (n > 0 && n <= 4 ? n : 1) / ctx.wt);
     if (mgkg > 0 && at >= 0) return { t: t.slice(0, at) + '{D}' + t.slice(at + dose.text.length), ped: true, mgkg };
   }
   return { t, ped: !!ctx.ped };
@@ -2526,6 +2593,9 @@ function medAutoAddOral(t) {
   const cls = FORM_CLASS[p.f];
   if (p.guessed && same.some(d => ['oral', 'liquid', 'dpi'].includes(FORM_CLASS[d.f]))) return true;
   if (same.some(d => FORM_CLASS[d.f] === cls && medStrMgKey(d.s) === medStrMgKey(p.s))) return true;
+  // a tablet strength that doesn't exist ("Cetirizine 4 mg tab", from an old weight-scaled suggestion) isn't added
+  const known = MED_TAB_STRENGTHS[g], mg = medMgOf(p.s);
+  if (known && (p.f === 'Tablet' || p.f === 'Capsule') && mg && !(Array.isArray(known) ? known : known.s).includes(mg)) return true;
   medAddDrugNow({ g, b: '', f: p.f, s: p.s, c: '', s2: false }, `${g} ${p.s} ${RX_FORM_PRINT[p.f]}`);
   return true;
 }
@@ -2695,6 +2765,10 @@ function medShownRaw(o, ctx) {
     return o.t.replace('{V}', v ? rxMlText(v.ml) + 'ml' : o.mgkg + ' mg/kg/dose');
   }
   if (!o.t.includes('{D}')) return o.t;
+  // a tablet / capsule: the real tablet closest to the dose ("Cetirizine 10 mg tab, ½ tab"), or nothing if none fits
+  const sol = ctx.wt ? medSolidFor(o, ctx.wt) : undefined;
+  if (sol === null) return null;
+  if (sol) return o.t.replace(MED_SOLID_TPL, medSolidText(sol) + ' ');
   const d = medDoseFor(o, ctx.wt);
   const t = o.t.replace(/\{D\}\s*mg(?![a-z\/])/i, '{D}');   // learned from a "130mg mg" order
   return t.replace('{D}', d ? d + 'mg' : o.mgkg + ' mg/kg/dose');
@@ -2702,6 +2776,7 @@ function medShownRaw(o, ctx) {
 function medShownText(o, ctx) {
   if (o.list) return o.t;   // drug-list starters are already in this shape
   const raw = medShownRaw(o, ctx);
+  if (raw == null) return null;   // a tablet too big (or small) for this child
   // no weight yet: "… mg/kg/dose" isn't an amount, so leave it as written
   if (/mg\/kg\/dose/.test(raw)) return raw;
   const std = medStdOrder(raw);
@@ -2771,6 +2846,9 @@ function medListOrders() {
   allDrugs().forEach(d => {
     const cls = FORM_CLASS[d.f];
     if (!cls || cls === 'fluid') return;
+    // a tablet strength that doesn't exist (saved from an old weight-scaled suggestion) isn't offered
+    const known = MED_TAB_STRENGTHS[d.g], kmg = medMgOf(d.s);
+    if (d.custom && known && RX_ORAL_UNIT[d.f] && kmg && !(Array.isArray(known) ? known : known.s).includes(kmg)) return;
     const str = String(d.s || '').replace(/(\d)\s+(mg|g|mcg|iu|units?|ml|meq|%)\b/gi, '$1$2').replace(/\s*\/\s*/g, '/').replace(/(\d|\/)mL\b/g, '$1ml').trim();
     // same shape as the Rx: "Rosuvastatin 10 mg tab, 1 tab PO", "Amoxicillin 250 mg/5 mL syrup,"
     const label = drugLabel(d);
@@ -3093,7 +3171,7 @@ function medAcUpdate(el) {
   medCandidates(ctx).forEach(c => {
     if (IVF_RATE_LINE.test(c.t)) return;   // an IVF rate learned from another patient
     const shown = medShownText(c, ctx);
-    if (medNorm(shown) === whole) return;
+    if (!shown || medNorm(shown) === whole) return;
     const words = medWords(shown + ' ' + medAliasesFor(shown));
     const ok = ws => ws.length && ws.every(w => words.some(x => x.startsWith(w)));
     if (!ok(qWords) && !ok(qExp)) return;
@@ -3121,7 +3199,9 @@ function medAcUpdate(el) {
         : (() => {
             const d = medDoseFor(c, ctx.wt), max = medMaxMg(c.t), capped = max && c.mgkg * ctx.wt > max;
             const v = c.t.includes('{V}') ? medVolFor(c, ctx.wt) : null;
-            return `${c.mgkg} mg/kg/dose × ${ctx.wt} kg = ${d} mg${capped ? ` (capped at the ${max} mg max)` : ''}` + (v ? ` = ${rxMlText(v.ml)} mL` : '');
+            const sol = v ? null : medSolidFor(c, ctx.wt);
+            return `${c.mgkg} mg/kg/dose × ${ctx.wt} kg = ${d} mg${capped ? ` (capped at the ${max} mg max)` : ''}` + (v ? ` = ${rxMlText(v.ml)} mL` : '')
+              + (sol ? ` → ${sol.n === 0.5 ? '½' : sol.n} × ${sol.mg} mg ${sol.unit} = ${+sol.tot.toFixed(3)} mg` : '');
           })()) : '',
       c.note || '',
       s.n ? `ordered for ${s.n} patient${s.n > 1 ? 's' : ''}` : c.seed ? (c.note || c.tier ? '' : 'common order') : c.list ? 'from the drug list — add the route / frequency' : '',
