@@ -2289,7 +2289,7 @@ const MED_NB_SEEDS = [
   ['Gentamicin {D} IV q24h', 5, 'sepsis pneumonia', '≥35 wks AOG, 8–28 days old'],
 ];
 // most a single pediatric dose may come to, whatever the weight (mg) — the adult dose
-const MED_PED_MAX_MG = { 'Paracetamol': 500 };
+const MED_PED_MAX_MG = { 'Paracetamol': 500, 'Cetirizine': 10 };
 function medKey(o) { return (o.ped ? 'p_' : 'a_') + medHash(medNorm(o.t) + (o.mgkg ? '|' + o.mgkg : '')); }
 const MED_DX_STOP = new Set(['type','with','and','the','for','not','unspecified','stage','due','secondary','left','right','mild',
   'moderate','severe','risk','high','low','acute','chronic','unspecified','without','other','site','ii','iii','etc']);
@@ -2328,19 +2328,65 @@ function medOrderFromLine(line, ctx) {
   const conc = hit && drugIndex().groups.get(hit.gen)?.some(e => FORM_CLASS[e.f] === 'liquid') ? rxConc(t.slice(hit.i + hit.key.length)) : null;
   if (conc) {
     const base = hit.i + hit.key.length, vol = rxLiquidVol(t.slice(base), conc);
+    // more than one dose on the line ("4mg 4ml 3ml", "3, 3.2ml") — no telling which one was given, so it isn't learned
+    const dz = medLiquidDose(t.slice(base), conc);
+    if (dz && dz.clash) return null;
     if (!ctx.ped || !vol) return { t, ped: !!ctx.ped };
     if (!ctx.wt) return null;   // a child's mL with no weight to scale it by — don't offer it to other children
     const mgkg = medNiceMgKg(vol.v * conc.perMl / ctx.wt);
+    if (!(mgkg > 0)) return null;
+    // the dose written several ways that agree ("4mg (4ml)", "4ml = 4mg", "15mg/kg = 4.5ml") → just {V}: re-worked for each child
+    if (dz) {
+      const head = t.slice(0, base + dz.start).replace(/[\s(=]+$/, ''), tail = t.slice(base + dz.end).replace(/^\s*\)/, '');
+      return { t: (head + ' {V} ' + tail).replace(/\s+/g, ' ').trim(), ped: true, mgkg };
+    }
     // drop a "(120 mg)" written beside the mL — it's re-worked for each child
     const tail = t.slice(base + vol.i + vol.text.length).replace(/^\s*\(\s*\d+(?:\.\d+)?\s*mg\s*\)/i, '');
-    return mgkg > 0 ? { t: t.slice(0, base + vol.i) + '{V}' + tail, ped: true, mgkg } : null;
+    return { t: t.slice(0, base + vol.i) + '{V}' + tail, ped: true, mgkg };
   }
-  if (ctx.ped && ctx.wt && dose && dose.u === 'mg' && dose.v > 0) {
+  // a strength isn't a dose: "Cetirizine 5mg/5ml" (a syrup the drug list doesn't have yet) is never scaled by weight
+  if (ctx.ped && ctx.wt && dose && dose.u === 'mg' && dose.v > 0 && !/^\s*\//.test(t.slice(t.indexOf(dose.text) + dose.text.length))) {
     const mgkg = medNiceMgKg(dose.v / ctx.wt);
     const at = t.indexOf(dose.text);
     if (mgkg > 0 && at >= 0) return { t: t.slice(0, at) + '{D}' + t.slice(at + dose.text.length), ped: true, mgkg };
   }
   return { t, ped: !!ctx.ped };
+}
+// the dose part of a liquid order, after its strength: "…5mg/5ml syrup, 4mg (4ml) OD" → the amounts written before
+// the route / frequency, each in mL ({V} counts as one). clash = they don't agree ("4mg 4ml 3ml", "3, 3.2ml").
+// start / end = where the dose part sits in str. null when no amount is written there.
+const MED_LIQ_SKIP = new Set(['syrup', 'syr', 'susp', 'suspension', 'drops', 'drop', 'oral', 'solution', 'soln', 'elixir', 'or', 'po', 'of']);
+function medLiquidDose(str, conc) {
+  const s = String(str || ''), from = conc ? conc.i + conc.text.length : 0;
+  const re = /\{V\}|\d+(?:\.\d+)?\s*(?:mg|mcg)\s*\/\s*kg(?:\s*\/\s*dose)?|(\d+(?:\.\d+)?)\s*(mg|mcg|ml|cc)?(?![a-z0-9.])|[a-z]+|[^\s\w]/gi;
+  re.lastIndex = from;
+  const amounts = []; let m, start = -1, end = -1;
+  while ((m = re.exec(s))) {
+    const w = m[0];
+    if (/^[a-z]+$/i.test(w)) { if (MED_LIQ_SKIP.has(w.toLowerCase())) continue; break; }
+    if (/kg/i.test(w)) { if (start < 0) start = m.index; continue; }   // "15mg/kg =" — re-worked, dropped from the order
+    if (!/\d|\{V\}/.test(w)) continue;   // punctuation
+    if (/\/\s*$/.test(s.slice(0, m.index)) || /^\s*\//.test(s.slice(m.index + w.length))) continue;   // part of a strength
+    const u = (m[2] || '').toLowerCase();
+    const ml = w === '{V}' ? null : u === 'mg' || u === 'mcg' ? (conc ? parseFloat(m[1]) * (u === 'mcg' ? 0.001 : 1) / conc.perMl : null) : parseFloat(m[1]);
+    amounts.push({ v: w === '{V}', ml });
+    if (start < 0) start = m.index;
+    end = m.index + w.length;
+  }
+  if (!amounts.length) return null;
+  const mls = amounts.filter(a => !a.v && a.ml != null).map(a => a.ml);
+  const ref = mls[0];
+  const clash = amounts.some(a => a.v) ? amounts.length > 1 : mls.some(x => Math.abs(x - ref) > Math.max(0.15, ref * 0.05));
+  return { amounts, clash, start, end };
+}
+// a remembered child's liquid order with more than its {V} for a dose ("4mg {V} 3mL", "3, {V}") was learned from
+// a line with several doses — its mg/kg can't be trusted, so it isn't offered. Same for a strength that got weight-scaled.
+function medBadLearned(t) {
+  t = String(t || '');
+  if (/\{D\}\s*\//.test(t)) return true;
+  if (!t.includes('{V}')) return false;
+  const dz = medLiquidDose(t, rxConc(t));
+  return !!(dz && dz.clash);
 }
 function medLinesOf(text) { return String(text || '').split('\n').map(x => x.trim()).filter(Boolean); }
 // remember the orders a patient got (on Save). One patient counts once per order, however often saved.
@@ -2713,7 +2759,7 @@ function medCandidates(ctx) {
   });
   // a child's liquid order learned before it was weight-based ("250/5, 5ml" for every child) is never offered again
   const fixedLiquid = c => c.ped && !c.t.includes('{V}') && rxConc(c.t) && rxLiquidVol(c.t, rxConc(c.t));
-  return [...all.values()].filter(c => !medOrdersDb[c.key]?.hidden && !fixedLiquid(c));
+  return [...all.values()].filter(c => !medOrdersDb[c.key]?.hidden && !fixedLiquid(c) && !medBadLearned(c.t));
 }
 // the drug list as order starters: "Rosuvastatin 10mg 1 tab ", "Ceftriaxone 1g ", "Amoxicillin 250mg/5ml, " —
 // picked, the caret waits after it for the route / frequency. IV fluids (own rate list) and supplies are left out.
