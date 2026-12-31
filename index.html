@@ -6265,6 +6265,8 @@ function rxPickEntry(group, cls, form, dose) {
   else if (cls) c = c.filter(e => FORM_CLASS[e.f] === cls);
   // "inhaler" with only a DPI listed (or "DPI" with only an MDI): the inhaler the list has
   if (!c.length && (cls === 'inhal' || cls === 'dpi')) c = group.filter(e => ['inhal', 'dpi'].includes(FORM_CLASS[e.f]));
+  // a spray / solution the list keeps as a plain "bottle"
+  if (!c.length && cls === 'topical') c = group.filter(e => !FORM_CLASS[e.f]);
   if (!c.length) return null;
   if (dose) {
     let best = null;
@@ -6372,6 +6374,32 @@ function rxOralSig(sig, form, perDose) {
   const hasRoute = /\b(po|p\.o\.?|orally|per orem|sl|sublingual|per ngt|via ngt|ngt|chewable|chew)\b/i.test(rest);
   return [count, hasRoute ? '' : 'PO', rest].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
 }
+// A bottle / tube / spray: the item line already names the drug, its strength and the bottle or tube size, so the sig
+// starts at the instruction — "Chlorhexidine 60 mL wound spray, Spray twice daily" → "Spray twice daily",
+// "Povidone iodine 120 mL bottle, wash wound BID" → "wash wound BID". Only the leading size / strength / form words go;
+// a dose ("2 drops OU", "1 spray each nostril") stays.
+const RX_PACK_WORD = '(?:wound|nasal|oral|topical|eye|ear|ophthalmic|otic)\\s+(?:spray|drops?|oint(?:ment)?|solution|soln)|eye\\s+oint(?:ment)?|oint(?:ment)?|drops|creams?|gels?|lotions?|solution|soln\\.?|syrup|syr\\.?|suspension|susp\\.?|bottles?|btls?\\.?|tubes?|cans?|vials?';
+const RX_PACK_LEAD = new RegExp(`^(?:\\(?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|ml|cc|l|g|gm|grams?)(?![a-z])\\s*\\)?|(?:#\\s*|x\\s*)?\\d+\\s*(?:bottles?|btls?|tubes?|cans?)\\b|#\\s*\\d+|(?:${RX_PACK_WORD})(?![a-z]))[\\s.,;:\\-–]*`, 'i');
+function rxPackSig(sig, entry) {
+  let t = String(sig || '').replace(/\s+/g, ' ').trim(), prev;
+  const str = String(entry?.s || '').trim();
+  do {
+    prev = t;
+    if (str && t.toLowerCase().startsWith(str.toLowerCase())) t = t.slice(str.length);
+    t = t.replace(/^[\s.,;:\-–]+/, '').replace(RX_PACK_LEAD, '');
+  } while (t && t !== prev);
+  return t.trim() || String(sig || '').trim();
+}
+// a liquid's bottle size is not its dose: "Cetirizine syrup 60 mL, 2.5 mL OD", "Paracetamol syrup 60 mL bottle, 5 mL q4h"
+function rxDropBottleSize(t) {
+  return String(t || '')
+    .replace(/\(?\s*\d+(?:\.\d+)?\s*(?:ml|cc)\s*\)?\s*(?:bottles?|btls?|bots?)\b\.?/gi, ' ')
+    .replace(/\(\s*\d+(?:\.\d+)?\s*(?:ml|cc)\s*\)/gi, ' ')
+    .replace(/(?:#\s*|x\s*)?\b1\s*(?:bottles?|btls?)\b\.?|#\s*1\b|\bbottles?\b/gi, ' ')
+    // "60 mL, 2.5 mL OD": a size of 30 mL or more followed by another mL amount
+    .replace(/\b(\d{2,4})\s*(?:ml|cc)(?![a-z])\s*[,;]\s*(?=(?:\D*?)\d+(?:\.\d+)?\s*(?:ml|cc)(?![a-z]))/gi, (m, n) => (+n >= 30 ? ' ' : m))
+    .replace(/\s+/g, ' ');
+}
 let rxSeq = 0;
 function rxItem(o) { return { id: ++rxSeq, on: true, label: '', qty: '', sig: '', note: '', s2: false, auto: true, calc: null, src: '', ...o }; }
 
@@ -6451,7 +6479,7 @@ function parseRxLine(rawLine, depth) {
   const liquids = group.filter(e => FORM_CLASS[e.f] === 'liquid');
   const route0 = rxRouteClass(low);
   if (liquids.length && (!route0 || route0 === 'liquid' || route0 === 'oral') && !rxExplicitForm(after.toLowerCase())) {
-    const conc = rxConc(after), vol = rxLiquidVol(after, conc);
+    const conc = rxConc(after), vol = rxLiquidVol(rxDropBottleSize(after), conc && rxConc(rxDropBottleSize(after)));
     if (conc || (vol && !(rxAmount(after)?.u === 'mg' && !conc))) {
       let entry = conc ? liquids.find(e => { const c = rxConc(e.s); return c && Math.abs(c.perMl - conc.perMl) < 1e-6; }) : liquids[0];
       let note = '';
@@ -6462,7 +6490,7 @@ function parseRxLine(rawLine, depth) {
       }
       let sig = rxSigFrom(text, hit.key);
       if (conc) sig = sig.replace(conc.text, ' ');
-      sig = sig.replace(/(\d+(?:\.\d+)?)\s*(?:ml|cc)(?![a-z])/gi, '$1 mL')
+      sig = rxDropBottleSize(sig).replace(/(\d+(?:\.\d+)?)\s*(?:ml|cc)(?![a-z])/gi, '$1 mL')
         .replace(/\b(?:syrup|syr|suspension|susp|drops?|oral)\b\.?/gi, ' ')
         .replace(/^[\s,;:.\-–()]+/, '').replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ').trim();
       if (!/\b(po|p\.o\.?|orally|per orem|per ngt|via ngt|ngt)\b/i.test(sig)) sig = sig.replace(/^(\d+(?:\.\d+)?\s*mL)/, '$1 PO');
@@ -6521,7 +6549,7 @@ function parseRxLine(rawLine, depth) {
     s0 = s0.replace(/^(\d+(?:\.\d+)?)\s*(?:puffs?|inhalations?)(?![a-z])(?:\s*inhaled\b)?/i, (m, k) => `${k} puff${+k > 1 ? 's' : ''} inhaled`);
     sig = s0 || sig;
   }
-  else if (FORM_CLASS[entry.f] === 'topical') sig = sig.replace(/^(?:\d+(?:\.\d+)?\s*%\s*)?(?:eye\s+)?(?:oint(?:ment)?|cream|drops?|wound\s+spray)\b[.,]?\s*/i, '');
+  else if (FORM_CLASS[entry.f] === 'topical' || !FORM_CLASS[entry.f]) sig = rxPackSig(sig, entry);
   const it = rxItem({ label: drugLabel(entry), sig, src: rawLine, calc, s2: entry.s2 });
   if (entry.s2) { it.on = false; it.note = 'S2 drug — needs the yellow prescription; write it by hand'; }
   else if (strengthNote) it.note = strengthNote;
@@ -6902,6 +6930,7 @@ function rxPlainSig(sig, it) {
   R(/\b(?:qhs|hs|h\.s\.)\b/gi, 'at bedtime');
   R(/\bqam\b/gi, 'every morning');
   R(/\bqpm\b/gi, 'every evening');
+  R(/\bprn\b(?=\s+(?:fever|pain|itch\w*|cough|vomiting|nausea|headache|dyspnea|wheez\w*|seizures?|agitation|sleep|insomnia|constipation|diarrh\w*))/gi, 'as needed for');
   R(/\bprn\b/gi, 'as needed');
   R(/\bstat\b/gi, 'now (right away)');
   R(/\b(?:ac)\s+(breakfast|lunch|dinner|supper|meals?)\b/gi, 'before $1');
@@ -6946,10 +6975,17 @@ function rxPlainSig(sig, it) {
   R(/(\d+(?:\.\d+)?)\s*vials?\b/gi, (m, n) => `${n} ${plural(n, 'vial')}`);
   t = t.replace(/\s+/g, ' ').trim();
   // the verb the patient reads first
+  // a spray: "Spray on the wound twice a day", "Use 1 spray in each nostril twice a day"
+  const spray = /spray/i.test(form) || /\bspray\b/.test(label);
+  const bottle = !cls && (/^(bottle|tube)$/i.test(form) || /\b(solution|soln|lotion|gel|wash|iodine|peroxide|alcohol)\b/.test(label));
+  if (spray) R(/^(\d+(?:\.\d+)?)\s*sprays?\b(?:\s+(?:to|in|into)\b)?/i, (m, n) => `Use ${n} ${plural(n, 'spray')} in`);
   if (!/^(take|give|apply|spray|wash|clean|instill|inhale|nebulize|dissolve|chew|insert|use|to run|run|regulate|inject|slowly|now|\d+ \w+ added)/i.test(t)) {
-    const verb = cls === 'oral' || cls === 'liquid' ? 'Take' : cls === 'neb' ? 'Nebulize' : cls === 'inhal' || cls === 'dpi' ? 'Inhale' : eye ? 'Instill' : cls === 'topical' ? 'Apply' : '';
+    const verb = cls === 'oral' || cls === 'liquid' ? 'Take' : cls === 'neb' ? 'Nebulize' : cls === 'inhal' || cls === 'dpi' ? 'Inhale' : eye ? (/oint/i.test(form + ' ' + label) ? 'Apply' : 'Instill') : spray ? 'Spray' : cls === 'topical' || bottle ? 'Apply' : '';
     if (verb) t = verb + ' ' + t;
   }
+  // a wound spray with no place named: on the wound
+  if (/^wound spray$/i.test(form) && /^spray\b/i.test(t) && !/\b(on|onto|to|over|in|into)\b|\b(wound|area|site|lesion|skin)/i.test(t.slice(5))) t = t.replace(/^spray\b/i, 'Spray on the wound');
+  t = t.replace(/\s+in\s+in\b/gi, ' in').replace(/\s+/g, ' ').trim();
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
