@@ -4750,7 +4750,7 @@ const MGH_PO_STEP = {
   'Cefuroxime': 'Cefuroxime 500 mg tab, 1 tab PO BID',
   'Ceftriaxone': 'Cefuroxime 500 mg tab, 1 tab PO BID',
   'Cefotaxime': 'Cefuroxime 500 mg tab, 1 tab PO BID',
-  // 625 mg TID (PSMID 2016 CAP switch table: 625 mg TID or 1 g BID)
+  // 625 mg TID (2020 PH adult CAP CPG: 500/125 TID or 875/125 BID)
   'Ampicillin-Sulbactam': 'Co-amoxiclav 625 mg tab, 1 tab PO TID',
   'Co-amoxiclav': 'Co-amoxiclav 625 mg tab, 1 tab PO TID',
   'Ampicillin': 'Amoxicillin 500 mg cap, 1 cap PO TID',
@@ -4787,7 +4787,7 @@ const MGH_USUAL_DAYS = { 'Ampicillin': 7, 'Penicillin G': 7, 'Amoxicillin': 7, '
   'Cefalexin': 7, 'Cefixime': 7, 'Clarithromycin': 7, 'Cotrimoxazole': 7, 'Doxycycline': 7, 'Nitrofurantoin': 5,
   'Oseltamivir': 5, 'Acyclovir': 7 };
 // an adult with low / moderate risk community-acquired pneumonia: 5 days of antibiotics in all once stable
-// (PhilHealth adult CAP 2024, PC2024-0027); high risk, complicated or hospital-acquired pneumonia keeps the usual course
+// (2020 PH adult CAP CPG Rec 16, IV days included); high risk, complicated or hospital-acquired pneumonia keeps the usual course
 const MGH_CAP_DAYS = 5;
 function mghAdultCap(p, ctx) {
   if (ctx.ped || ctx.nb) return false;
@@ -6072,6 +6072,7 @@ const DRUG_DB_BASE = [
   ['Co-amoxiclav', 'Augmentin', 'Tablet', '1 g', 'Antibiotic'],
   ['Cefuroxime', 'Zinnat', 'Tablet', '500 mg', 'Antibiotic'],
   ['Cefalexin', 'Keflex', 'Capsule', '500 mg', 'Antibiotic'],
+  ['Cloxacillin', 'Prostaphlin', 'Capsule', '500 mg', 'Antibiotic'],
   ['Cefixime', 'Tergecef', 'Capsule', '200 mg', 'Antibiotic'],
   ['Azithromycin', 'Zithromax', 'Tablet', '500 mg', 'Antibiotic'],
   ['Clarithromycin', 'Klaricid', 'Tablet', '500 mg', 'Antibiotic'],
