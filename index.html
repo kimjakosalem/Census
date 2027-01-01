@@ -4763,7 +4763,8 @@ const MGH_PO_STEP = {
 // (457 mg/5 mL = 400 mg amoxicillin). Newborns aren't switched.
 const MGH_PED_PO = (() => {
   const amox = { t: 'Amoxicillin 250mg/5ml, {V} TID', mgkg: 15, perMl: 50, max: 500 };
-  const coamox = { t: 'Co-amoxiclav 457mg/5ml, {V} BID', mgkg: 45, perMl: 80, max: 875 };   // 90 mg/kg/day (PAPP/PIDSP 2021 q12h regimen)
+  // 7:1 syrup: 45 mg/kg/day amoxicillin at most (label 25–45); 90 mg/kg/day would give ~13 mg/kg/day clavulanate
+  const coamox = { t: 'Co-amoxiclav 457mg/5ml, {V} BID', mgkg: 22.5, perMl: 80, max: 875 };
   const cefur = { t: 'Cefuroxime 250mg/5ml, {V} BID', mgkg: 15, perMl: 50, max: 500 };
   const clox = { t: 'Cloxacillin 250mg/5ml, {V} QID', mgkg: 25, perMl: 50, max: 500 };
   return {
