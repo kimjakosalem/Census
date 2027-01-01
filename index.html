@@ -486,6 +486,9 @@ if ('serviceWorker' in navigator) {
      the form past the right edge on a phone — let fields shrink to the screen instead */
   .form-grid > *, .form-group{min-width:0}
   .modal{overflow-x:hidden}
+  /* while a form is open the page behind it is pinned, so iPhone can't scroll the census under the
+     form (and can't leave the form shifted up after the keyboard closes — see fitModalsToScreen) */
+  body.modal-lock{position:fixed;left:0;right:0;overflow:hidden}
 
   /* ===== iPhone-size layout ===== */
   @media(max-width:640px){
@@ -525,7 +528,10 @@ if ('serviceWorker' in navigator) {
     .req-move{flex:0 0 118px;max-width:118px;font-size:16px;padding:3px 4px}
     /* two-row footers: tool buttons two to a row, Cancel / Save full-size below */
     .footer-tools{gap:6px}
-    .footer-tools .btn{flex:1 1 calc(50% - 6px);justify-content:center}
+    /* the tool buttons sit on one compact row, so the form itself keeps most of the screen */
+    .footer-tools{flex-wrap:nowrap;padding-bottom:8px}
+    .modal-footer.two-row{row-gap:8px}
+    .footer-tools .btn{flex:1 1 0;min-width:0;justify-content:center;text-align:center;white-space:normal;padding:6px 4px;font-size:12px;line-height:1.2}
   }
 </style>
 </head>
@@ -8810,6 +8816,64 @@ function updateStats(all) {
 }
 
 /* ===== MODALS ===== */
+// iPhone (iOS 26) bug: after the keyboard closes, Safari can leave the visible screen offset, so a
+// full-screen form stays pushed up: its header goes off the top and the census card behind it shows
+// in the bottom part of the screen. Fix: pin the page while any form is open, and size/position the
+// open form to the part of the screen that is actually visible (window.visualViewport).
+function fitModalsToScreen() {
+  const vv = window.visualViewport;
+  const open = document.querySelectorAll('.modal-overlay.open');
+  const small = window.matchMedia('(max-width:640px)').matches;
+  // while typing, leave the keyboard's own scrolling alone; fit only once the keyboard is down
+  const a = document.activeElement;
+  const typing = a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable);
+  if (typing && small) return;
+  open.forEach(ov => {
+    if (vv && small) {
+      ov.style.top = Math.max(0, vv.offsetTop) + 'px';
+      ov.style.height = vv.height + 'px';
+      ov.style.bottom = 'auto';
+    } else { ov.style.top = ov.style.height = ov.style.bottom = ''; }
+  });
+}
+function syncModalLock() {
+  const anyOpen = !!document.querySelector('.modal-overlay.open');
+  const b = document.body;
+  if (anyOpen && !b.classList.contains('modal-lock')) {
+    const y = window.scrollY || 0;
+    b.dataset.lockY = y;
+    b.style.top = -y + 'px';
+    b.classList.add('modal-lock');
+  } else if (!anyOpen && b.classList.contains('modal-lock')) {
+    const y = +b.dataset.lockY || 0;
+    b.classList.remove('modal-lock');
+    b.style.top = '';
+    window.scrollTo(0, y);
+  }
+  document.querySelectorAll('.modal-overlay:not(.open)').forEach(ov => { ov.style.top = ov.style.height = ov.style.bottom = ''; });
+  fitModalsToScreen();
+}
+(function watchModals() {
+  const start = () => {
+    const mo = new MutationObserver(syncModalLock);
+    document.querySelectorAll('.modal-overlay').forEach(ov => mo.observe(ov, { attributes: true, attributeFilter: ['class'] }));
+    if (window.visualViewport) {
+      visualViewport.addEventListener('resize', fitModalsToScreen);
+      visualViewport.addEventListener('scroll', fitModalsToScreen);
+    }
+    window.addEventListener('resize', fitModalsToScreen);
+    // keyboard closing: nudge Safari back to the top of the pinned page, then re-fit the form
+    document.addEventListener('focusout', () => setTimeout(() => {
+      if (!document.body.classList.contains('modal-lock')) return;
+      const a = document.activeElement;
+      if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+      window.scrollTo(0, 0);
+      fitModalsToScreen();
+    }, 250));
+    syncModalLock();
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
 // The modal body keeps whatever scroll position the last patient's form was left at, so a fresh
 // Admit/Edit opened halfway down the chart. Always start at the top.
 // (the scrolling box is .modal itself — .modal-body never scrolls — so reset all three, and again
