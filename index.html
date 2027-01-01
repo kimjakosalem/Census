@@ -4749,15 +4749,21 @@ const MGH_PO_STEP = {
   'Clindamycin': 'Clindamycin 300 mg cap, 1 cap PO QID',
   'Cefuroxime': 'Cefuroxime 500 mg tab, 1 tab PO BID',
   'Ceftriaxone': 'Cefuroxime 500 mg tab, 1 tab PO BID',
-  'Ampicillin-Sulbactam': 'Co-amoxiclav 625 mg tab, 1 tab PO BID',
-  'Co-amoxiclav': 'Co-amoxiclav 625 mg tab, 1 tab PO BID',
+  'Cefotaxime': 'Cefuroxime 500 mg tab, 1 tab PO BID',
+  // 625 mg TID (PSMID 2016 CAP switch table: 625 mg TID or 1 g BID)
+  'Ampicillin-Sulbactam': 'Co-amoxiclav 625 mg tab, 1 tab PO TID',
+  'Co-amoxiclav': 'Co-amoxiclav 625 mg tab, 1 tab PO TID',
+  'Ampicillin': 'Amoxicillin 500 mg cap, 1 cap PO TID',
+  'Penicillin G': 'Amoxicillin 500 mg cap, 1 cap PO TID',
+  'Cefazolin': 'Cefalexin 500 mg cap, 1 cap PO QID',
+  'Oxacillin': 'Cloxacillin 500 mg cap, 1 cap PO QID',
 };
 // a child's IV medicine → the usual syrup / drops by mouth, dosed per kg: { t: order with {V} for the mL, mgkg: mg/kg/dose,
 // perMl: mg of the dosed drug in 1 mL, max: most mg a dose may come to }. Co-amoxiclav is dosed by its amoxicillin
 // (457 mg/5 mL = 400 mg amoxicillin). Newborns aren't switched.
 const MGH_PED_PO = (() => {
   const amox = { t: 'Amoxicillin 250mg/5ml, {V} TID', mgkg: 15, perMl: 50, max: 500 };
-  const coamox = { t: 'Co-amoxiclav 457mg/5ml, {V} BID', mgkg: 22.5, perMl: 80, max: 875 };
+  const coamox = { t: 'Co-amoxiclav 457mg/5ml, {V} BID', mgkg: 45, perMl: 80, max: 875 };   // 90 mg/kg/day (PAPP/PIDSP 2021 q12h regimen)
   const cefur = { t: 'Cefuroxime 250mg/5ml, {V} BID', mgkg: 15, perMl: 50, max: 500 };
   const clox = { t: 'Cloxacillin 250mg/5ml, {V} QID', mgkg: 25, perMl: 50, max: 500 };
   return {
@@ -4767,7 +4773,7 @@ const MGH_PED_PO = (() => {
     'Oxacillin': clox, 'Cloxacillin': clox,
     'Cefazolin': { t: 'Cefalexin 250mg/5ml, {V} QID', mgkg: 12.5, perMl: 50, max: 500 },
     'Azithromycin': { t: 'Azithromycin 200mg/5ml, {V} OD', mgkg: 10, perMl: 40, max: 500 },
-    'Metronidazole': { t: 'Metronidazole 125mg/5ml, {V} TID', mgkg: 7.5, perMl: 25, max: 500 },
+    'Metronidazole': { t: 'Metronidazole 125mg/5ml, {V} TID', mgkg: 10, perMl: 25, max: 500 },
     'Clindamycin': { t: 'Clindamycin 75mg/5ml, {V} TID', mgkg: 10, perMl: 15, max: 450 },
     'Paracetamol': { t: 'Paracetamol 250mg/5ml, {V} q4h PRN for fever', mgkg: 12, perMl: 50, max: 500 },
   };
@@ -4779,6 +4785,15 @@ const MGH_USUAL_DAYS = { 'Ampicillin': 7, 'Penicillin G': 7, 'Amoxicillin': 7, '
   // by-mouth antibiotics / antivirals started on the ward finish the same way, counted from their first dose
   'Cefalexin': 7, 'Cefixime': 7, 'Clarithromycin': 7, 'Cotrimoxazole': 7, 'Doxycycline': 7, 'Nitrofurantoin': 5,
   'Oseltamivir': 5, 'Acyclovir': 7 };
+// an adult with low / moderate risk community-acquired pneumonia: 5 days of antibiotics in all once stable
+// (PhilHealth adult CAP 2024, PC2024-0027); high risk, complicated or hospital-acquired pneumonia keeps the usual course
+const MGH_CAP_DAYS = 5;
+function mghAdultCap(p, ctx) {
+  if (ctx.ped || ctx.nb) return false;
+  const dx = [p.dx, p.admDx].filter(Boolean).join(' ');
+  return /pneumonia|\bcap\b|\bcap-?(?:lr|mr)\b/i.test(dx) &&
+    !/high[\s-]*risk|\bcap-?hr\b|\bhr\b|\bhap\b|\bvap\b|hospital[\s-]*acquired|ventilator|aspiration|empyema|abscess|effusion|sepsis|septic|shock|necroti/i.test(dx);
+}
 // medicines for the illness itself, not taken for good: how many days to take them at home, counted from discharge
 // (at most a week, except zinc for diarrhea, which is a 14-day course). Medicines the patient was already taking
 // before admission (from the history) keep no end date.
@@ -4952,7 +4967,9 @@ function mghHomeMeds(p, roundText) {
     if (!out) { left.push(gen); return; }
     // no planned course in the tracker, and not a medicine taken before admission: how long to take it at home
     if (!planned && !home) {
-      const written = rxDays(expandMeds(line).toLowerCase()), usual = MGH_USUAL_DAYS[gen];
+      const written = rxDays(expandMeds(line).toLowerCase());
+      let usual = MGH_USUAL_DAYS[gen];
+      if (usual > MGH_CAP_DAYS && mghAdultCap(p, ctx) && !/oseltamivir|acyclovir|nitrofurantoin/i.test(gen)) usual = MGH_CAP_DAYS;
       if (written || usual) {
         // a course ("x 7 days" in the order, else the usual course) finishes what's left, counted from the first dose
         planned = written || usual;
